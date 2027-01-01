@@ -228,7 +228,8 @@ export class CanvasView {
   type(text: string): boolean {
     const req = this.tool?.req;
     if (!req || req.kind !== 'point') return false;
-    const r = parseInput(text, req.base, this.cursor, !!req.number);
+    const zero = req.zero && /^[-+]?0*\.?0+$/.test(text.trim());
+    const r = zero ? 0 : parseInput(text, req.base, this.cursor, !!req.number);
     if (r === undefined) return false;
     this.answer(r);
     return true;

@@ -1,6 +1,6 @@
 import type { Box, Entity, InsertEntity, Pt } from '../core/types';
 import { blockBounds, bounds, extents, isClosedShape } from '../core/entity';
-import { blockUses, countInstances, defineBlock, ensureLayers, makeInsert, transformAll } from '../core/doc';
+import { blockUses, countInstances, defineBlock, ensureLayers, makeInsert, touchesLayer, transformAll } from '../core/doc';
 import { boxesTouch, fmt, isEmpty, rad, scaling } from '../core/geom';
 import { makeElectrode, type ElectrodeParams } from '../pattern/electrode';
 import { arraySize, fitCounts, stepRepeat, type StepParams } from '../pattern/step';
@@ -200,10 +200,13 @@ export function cylinderDialog(store: Store, canvas: CanvasView): void {
 
 /** Plate outlines belong in model space and are replaced as a whole when generated again. */
 function addPlate(store: Store, canvas: CanvasView, entities: Entity[]): void {
+  canvas.cancel();
   if (store.space !== null) store.enter(null);
-  store.add(entities, false);
+  const doc = { ...store.doc, entities: store.doc.entities.filter((e) => !e.plate) };
+  store.add(entities.map((e) => ({ ...e, plate: true })), false, doc);
   canvas.zoomExtents();
 }
+const plateNote = (store: Store): string => (store.doc.entities.some((e) => e.plate) ? '\nThe existing plate drawing will be replaced.' : '');
 const markFields: Field[] = [
   { key: 'markSize', label: 'Mark size (0 = none)', type: 'number', value: 3, unit: 'mm' },
   { key: 'markLine', label: 'Mark line width', type: 'number', value: 0.2, unit: 'mm' },
@@ -234,7 +237,7 @@ export function screenDialog(store: Store, canvas: CanvasView): void {
     summary: (v) => {
       screenPlate(spec<ScreenParams>(v));
       const o = meshOpening(num(v, 'mesh'), num(v, 'wire'));
-      return `Mesh opening ${fmt(o.opening, 1)} µm, open area ${fmt(o.ratio * 100, 1)} %.`;
+      return `Mesh opening ${fmt(o.opening, 1)} µm, open area ${fmt(o.ratio * 100, 1)} %.${plateNote(store)}`;
     },
     onSubmit: (v) => addPlate(store, canvas, screenPlate(spec<ScreenParams>(v))),
   });
@@ -260,7 +263,7 @@ export function gravureDialog(store: Store, canvas: CanvasView): void {
     ],
     summary: (v) => {
       gravurePlate(spec<GravureParams>(v));
-      return `Cylinder diameter ${fmt(num(v, 'circumference') / Math.PI, 4)} mm.`;
+      return `Cylinder diameter ${fmt(num(v, 'circumference') / Math.PI, 4)} mm.${plateNote(store)}`;
     },
     onSubmit: (v) => addPlate(store, canvas, gravurePlate(spec<GravureParams>(v))),
   });
@@ -309,7 +312,10 @@ const byLayer = (entities: Entity[]): Map<string, Entity[]> => Map.groupBy(entit
 export function biasDialog(store: Store): void {
   const t = shapeTarget(store);
   const run = (v: Values): Entity[] =>
-    [...byLayer(t.entities)].flatMap(([layer, list]) => toEntities(offsetShapes(list, num(v, 'delta') / 1000, v['corner'] as Corner), layer, list[0]!.color));
+    [...byLayer(t.entities)].flatMap(([layer, list]) => {
+      const out: Entity[] = toEntities(offsetShapes(list, num(v, 'delta') / 1000, v['corner'] as Corner), layer, list[0]!.color);
+      return list.every((e) => e.plate) ? out.map((e) => ({ ...e, plate: true })) : out;
+    });
   openForm({
     title: 'Line Width Bias',
     intro: `Grows or shrinks outlines to compensate for paste spread or plate making. ${t.label}`,
@@ -360,11 +366,11 @@ export function cellsDialog(store: Store): void {
     ],
     summary: (v) => {
       const r = run(v);
-      return `${r.cells.length.toLocaleString('en-US')} cells per pattern, cell area ratio ${fmt(r.openRatio * 100, 1)} %.`;
+      return `${r.count.toLocaleString('en-US')} cells per pattern, cell area ratio ${fmt(r.openRatio * 100, 1)} %.`;
     },
     onSubmit: (v) => {
       const r = run(v);
-      if (!r.cells.length) throw new Error('No cell fits into the pattern.');
+      if (!r.count) throw new Error('No cell fits into the pattern.');
       const outline = v['keep'] ? shapes.map((e): Entity => ({ ...e, layer: 'OUTLINE' })) : [];
       t.apply([...toEntities(r.cells, 'CELLS'), ...outline]);
     },
@@ -376,7 +382,7 @@ export function compensateDialog(store: Store): void {
   const scope: [string, string][] = [['printed', 'Everything on filled layers'], ['all', 'Everything']];
   if (store.selection.size) scope.unshift(['selection', `Selected objects (${store.selection.size})`]);
   const targets = (v: Values): Entity[] =>
-    v['scope'] === 'selection' ? [...store.selection] : v['scope'] === 'all' ? store.entities : store.entities.filter((e) => filled.has(e.layer));
+    v['scope'] === 'selection' ? [...store.selection] : v['scope'] === 'all' ? store.entities : store.entities.filter((e) => touchesLayer(store.doc, e, filled));
   const factor = (v: Values, k: string): number => {
     const f = 1 + num(v, k) / 100;
     if (!(f > 0)) throw new Error('The correction must be larger than -100 %.');

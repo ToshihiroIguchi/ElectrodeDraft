@@ -28,23 +28,21 @@ function check(p: StepParams): void {
 
 /**
  * Outline of the whole array, measured from the base point of its first cell.
- * Every second line may be shifted and turned, so the first two and last two lines decide.
+ * Every second line may be shifted. Turned cells keep their outline, because they turn about its centre.
  */
 function arrayBox(p: StepParams, cell: Box): Box {
   const byColumn = p.stagger === 'columns';
   const shift = p.stagger === 'none' ? 0 : p.offset;
   const lines = byColumn ? p.cols : p.rows;
-  const turned: Box = { x0: -cell.x1, y0: -cell.y1, x1: -cell.x0, y1: -cell.y0 };
   const out = emptyBox();
   for (const k of new Set([0, 1, lines - 2, lines - 1])) {
     if (k < 0 || k >= lines) continue;
     const odd = k % 2 === 1;
-    const c = odd && p.turn ? turned : cell;
     const x = byColumn ? k * p.pitchX : odd ? shift : 0;
     const y = byColumn ? (odd ? shift : 0) : k * p.pitchY;
     const w = byColumn ? 0 : (p.cols - 1) * p.pitchX;
     const h = byColumn ? (p.rows - 1) * p.pitchY : 0;
-    growBox(out, { x0: c.x0 + x, y0: c.y0 + y, x1: c.x1 + x + w, y1: c.y1 + y + h });
+    growBox(out, { x0: cell.x0 + x, y0: cell.y0 + y, x1: cell.x1 + x + w, y1: cell.y1 + y + h });
   }
   return out;
 }
@@ -68,7 +66,8 @@ export function stepRepeat(block: string, p: StepParams, cell: Box, center: Pt):
   const x = center.x - (box.x0 + box.x1) / 2;
   const y = center.y - (box.y0 + box.y1) / 2;
   const grid = (px: number, py: number, cols: number, rows: number, dx: number, dy: number, turn: boolean): InsertEntity =>
-    makeInsert(block, { x: px, y: py }, {
+    // The block turns about its base point, so move it back onto the centre of the cell.
+    makeInsert(block, turn ? { x: px + cell.x0 + cell.x1, y: py + cell.y0 + cell.y1 } : { x: px, y: py }, {
       cols,
       rows,
       dx: cols > 1 ? dx : 0,
@@ -97,9 +96,8 @@ export function fitCounts(
 ): { cols: number; rows: number } {
   if (!(p.pitchX > 0) || !(p.pitchY > 0)) throw new Error('Pitch must be greater than zero.');
   const eps = 1e-9;
-  // Turned lines can nest into the first one, which leaves room for one more line than the pitch suggests.
   const most = (size: number, one: number, pitch: number): number =>
-    Math.max(0, Math.min(MAX_COUNT + 1, Math.floor((size - one) / pitch + eps) + 2));
+    Math.max(0, Math.min(MAX_COUNT + 1, Math.floor((size - one) / pitch + eps) + 1));
   let cols = most(area.w, cell.x1 - cell.x0, p.pitchX);
   let rows = most(area.h, cell.y1 - cell.y0, p.pitchY);
   const fitCols = (r: number): void => {

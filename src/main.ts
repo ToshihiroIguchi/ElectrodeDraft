@@ -1,6 +1,6 @@
 import './ui/style.css';
-import type { Entity } from './core/types';
-import { blockUses, explode, newDoc, spaceEntities } from './core/doc';
+import type { Doc, Entity } from './core/types';
+import { adopt, blockUses, explode, newDoc, spaceEntities } from './core/doc';
 import { fmt } from './core/geom';
 import { Store } from './ui/store';
 import { CanvasView } from './ui/canvas';
@@ -15,7 +15,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const store = new Store();
 const canvas = new CanvasView($('canvas'), store);
-let clipboard: Entity[] = [];
+/** Copied objects with the drawing they come from, which holds their blocks and layers. */
+let clipboard: { items: Entity[]; doc: Doc; drawing: number } | null = null;
 
 const status = (text: string, problem = false): void => {
   const s = $('status');
@@ -85,15 +86,16 @@ const explodeSelection = (): void => {
 };
 const copySelection = (): void => {
   if (!store.selection.size) throw new Error('Select objects to copy first.');
-  clipboard = [...store.selection];
-  status(`${clipboard.length} object(s) copied.`);
+  clipboard = { items: [...store.selection], doc: store.doc, drawing: store.drawing };
+  status(`${clipboard.items.length} object(s) copied.`);
 };
 const paste = (): void => {
-  const items = clipboard.filter((e) => e.type !== 'insert' || store.doc.blocks[e.block]);
-  if (!items.length) throw new Error('There is nothing to paste.');
+  if (!clipboard) throw new Error('There is nothing to paste.');
+  const { doc, entities: items } = adopt(store.doc, clipboard.doc, clipboard.items, clipboard.drawing === store.drawing);
   const { space } = store;
-  if (space !== null && items.some((e) => e.type === 'insert' && blockUses(store.doc, e.block, space)))
+  if (space !== null && items.some((e) => e.type === 'insert' && blockUses(doc, e.block, space)))
     throw new Error(`Block "${space}" cannot be pasted into itself.`);
+  if (doc !== store.doc) store.commit(doc);
   canvas.start('paste', pasteTool(items));
 };
 const undo = (): void => {

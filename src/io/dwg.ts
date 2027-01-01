@@ -6,7 +6,7 @@ import { TAU } from '../core/geom';
 import { nearestAci } from '../core/color';
 import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './dxfReader';
-import { decodeText, plainMText } from './mtext';
+import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 /** Loosely typed view of a converted entity; fields are checked where they are used. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,7 +33,8 @@ export function convertDwg(db: DwgDatabase): ImportResult {
   let curves = 0;
   let wide = 0;
   let hidden = 0;
-  const dimHeight = ((db.header.DIMTXT as number) || 2.5) * ((db.header.DIMSCALE as number) || 1);
+  const dimDefault: DimStyle = { text: db.header.DIMTXT as number, scale: db.header.DIMSCALE as number };
+  const dimStyles = new Map(db.tables.DIMSTYLE.entries.map((s): [string, DimStyle] => [s.name.toUpperCase(), { text: s.DIMTXT, scale: s.DIMSCALE, factor: s.DIMLFAC ?? 1 }]));
 
   const shown = (e: DwgEntity): boolean => {
     if (e.isVisible !== false) return true;
@@ -72,9 +73,9 @@ export function convertDwg(db: DwgDatabase): ImportResult {
         const raw = (e['vertices'] ?? []) as (Pt & { bulge?: number; flag?: number; startWidth?: number; endWidth?: number })[];
         const pts = raw.filter((v) => e.type === 'LWPOLYLINE' || !((v.flag ?? 0) & 16)).map((v) => vertex(xy(v), v.bulge ?? 0));
         if (e['constantWidth'] || raw.some((v) => v.startWidth || v.endWidth)) wide++;
-        // LibreDWG reports the native closed bit (512) for LWPOLYLINE, or the DXF bit (1).
+        // LibreDWG reports the native flags for LWPOLYLINE: 512 is closed, 1 only means "has an extrusion".
         const flag = (e['flag'] as number) ?? 0;
-        const closed = e.type === 'LWPOLYLINE' ? !!(flag & 513) : !!(flag & 1);
+        const closed = e.type === 'LWPOLYLINE' ? !!(flag & 512) : !!(flag & 1);
         return ocs(polylineEntity(common, pts, closed));
       }
       case 'SPLINE': {
@@ -89,6 +90,8 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       }
       case 'TEXT':
       case 'ATTRIB': {
+        // Bit 1 marks an attribute that the source program keeps invisible.
+        if (e.type === 'ATTRIB' && ((e['flags'] as number) ?? 0) & 1) return [];
         const t = (e.type === 'ATTRIB' && typeof e['text'] === 'object' ? e['text'] : e) as Raw;
         const ha = (t['halign'] as number) ?? 0;
         const va = (t['valign'] as number) ?? 0;
@@ -106,7 +109,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
         return [{
           type: 'text', ...common, p: xy(e['insertionPoint']), h: e['textHeight'] || 1,
           rot: d && (d.x || d.y) ? Math.atan2(d.y, d.x) : e['rotation'] || 0,
-          text: plainMText(String(e['text'] ?? '')),
+          text: wrapText(plainMText(String(e['text'] ?? '')), e['textHeight'] || 1, e['rectWidth']),
           ha: ((at - 1) % 3) as 0 | 1 | 2, va: at <= 3 ? 3 : at <= 6 ? 2 : 1,
         }];
       }
@@ -141,8 +144,12 @@ export function convertDwg(db: DwgDatabase): ImportResult {
         const p1 = xy(e['subDefinitionPoint1']);
         const p2 = xy(e['subDefinitionPoint2']);
         const text = e['text'] ? plainMText(String(e['text'])) : '';
+        // LibreDWG groups extended data by application.
+        const groups = (e['xdata'] ?? []) as { value: { code: number; value: unknown }[] }[];
+        const xdata = groups.flatMap((g) => g.value.map((x): [number, unknown] => [x.code, x.value]));
         return [{
-          type: 'dim', ...common, p1, p2, at: xy(e['definitionPoint']), h: dimHeight,
+          type: 'dim', ...common, p1, p2, at: xy(e['definitionPoint']),
+          ...dimLook([dimOverride(xdata), dimStyles.get(String(e['styleName'] ?? '').toUpperCase()), dimDefault]),
           angle: kind === 1 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : e['rotationAngle'] || 0,
           ...(text && text !== '<>' ? { text } : {}),
         }];

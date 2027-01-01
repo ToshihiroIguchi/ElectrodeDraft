@@ -72,6 +72,13 @@ export function blockUses(doc: Doc, name: string, target: string, seen = new Set
   return !!doc.blocks[name]?.entities.some((e) => e.type === 'insert' && blockUses(doc, e.block, target, seen));
 }
 
+/** Does the entity hold anything on one of the layers, directly or inside its block? */
+export function touchesLayer(doc: Doc, e: Entity, layers: ReadonlySet<string>, parent: string | null = null, depth = 0): boolean {
+  const name = effectiveLayer(e, parent);
+  if (e.type !== 'insert') return layers.has(name);
+  return depth <= 16 && !!doc.blocks[e.block]?.entities.some((c) => touchesLayer(doc, c, layers, name, depth + 1));
+}
+
 export const makeInsert = (block: string, p: Pt, patch: Partial<InsertEntity> = {}): InsertEntity => ({
   type: 'insert',
   layer: 'PATTERN',
@@ -150,6 +157,46 @@ export function transformAll(entities: readonly Entity[], m: Parameters<typeof t
       );
     return t;
   });
+}
+
+/** Text that is equal for two blocks with the same content, whatever the blocks are called. */
+function signature(doc: Doc, name: string): string {
+  const b = doc.blocks[name];
+  return b ? JSON.stringify([b.base, b.entities.map((e) => (e.type === 'insert' ? { ...e, block: signature(doc, e.block) } : e))]) : '';
+}
+/**
+ * Bring copied entities into `doc` together with the blocks and layers they need. A block
+ * that is already there with the same content is used again; with other content the copy is renamed.
+ * Within one drawing (`same`) blocks are matched by name, so that copies keep following their block.
+ */
+export function adopt(doc: Doc, src: Doc, entities: readonly Entity[], same: boolean): { doc: Doc; entities: Entity[] } {
+  let out = doc;
+  const map = new Map<string, string>();
+  const names = new Set<string>();
+  const block = (name: string): string => {
+    const known = map.get(name);
+    if (known !== undefined) return known;
+    const from = src.blocks[name];
+    if (!from || (same && out.blocks[name])) return name;
+    const wanted = signature(src, name);
+    const stem = name.toUpperCase();
+    let target = Object.keys(out.blocks).find((n) => n.toUpperCase().startsWith(stem) && signature(out, n) === wanted);
+    if (target === undefined) {
+      const content = from.entities.map(link);
+      target = uniqueBlockName(out, name);
+      out = { ...out, blocks: { ...out.blocks, [target]: { name: target, base: from.base, entities: content } } };
+    }
+    map.set(name, target);
+    return target;
+  };
+  const link = (e: Entity): Entity => {
+    names.add(e.layer);
+    return e.type === 'insert' ? { ...e, block: block(e.block) } : e;
+  };
+  const list = entities.map(link);
+  const have = new Set(out.layers.map((l) => l.name));
+  const layers = src.layers.filter((l) => names.has(l.name) && !have.has(l.name));
+  return { doc: layers.length ? { ...out, layers: [...out.layers, ...layers] } : out, entities: list };
 }
 
 /** Copy the content of `src` into `doc` as one block; nested blocks are renamed on collision. */

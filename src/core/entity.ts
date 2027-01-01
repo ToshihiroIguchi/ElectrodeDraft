@@ -179,7 +179,7 @@ export function dimFeet(e: DimEntity): [Pt, Pt] {
 }
 export function dimText(e: DimEntity): string {
   const [a, b] = dimFeet(e);
-  const value = fmt(dist(a, b), 4);
+  const value = fmt(dist(a, b) * (e.factor ?? 1), 4);
   return e.text ? e.text.replaceAll('<>', value) : value;
 }
 /** Explode a dimension into lines, arrow heads and text. */
