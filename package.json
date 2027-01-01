@@ -1,0 +1,28 @@
+{
+  "name": "electrodedraft",
+  "version": "0.1.0",
+  "description": "Browser-based 2D CAD for screen and gravure printing plates of multilayer electronic components",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@mlightcad/libredwg-web": "^0.10.5",
+    "clipper2-ts": "^3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}
