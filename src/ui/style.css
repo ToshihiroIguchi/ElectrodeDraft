@@ -154,7 +154,7 @@ dialog h2 { margin-bottom: 8px; font-size: 16px; }
 .cell { display: flex; align-items: center; gap: 7px; }
 .cell input:not([type='checkbox']), .cell select { flex: 1; }
 .cell .unit { min-width: 30px; }
-.summary { display: block; min-height: 1.4em; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.summary { display: block; white-space: pre-line; min-height: 1.4em; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .form p.problem:not(:empty) { margin-top: 4px; }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .actions button { padding: 6px 14px; border-color: #b9c0c6; }

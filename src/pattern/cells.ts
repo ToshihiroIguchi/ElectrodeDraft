@@ -1,6 +1,6 @@
 import type { PathsD } from 'clipper2-ts';
 import { EndType, FillRule, JoinType, inflatePathsD, unionD } from 'clipper2-ts';
-import type { Pt } from '../core/types';
+import type { Entity, Pt } from '../core/types';
 import { apply, boxOf, invert, rotation } from '../core/geom';
 import { area, clipTo } from './polygon';
 
@@ -26,6 +26,16 @@ export interface CellResult {
   cells: PathsD;
   /** Cell area divided by pattern area. */
   openRatio: number;
+}
+
+/**
+ * Shapes that define the pattern. Cells from an earlier run are left out, because
+ * together with the kept outline they would describe the walls.
+ */
+export function cellSource(shapes: readonly Entity[]): Entity[] {
+  const source = shapes.filter((e) => e.layer !== 'CELLS');
+  if (!source.length) throw new Error('Only cells were found. The original outline is needed to divide the pattern again.');
+  return source;
 }
 
 /** Divide a printed region into gravure cells separated by walls. */

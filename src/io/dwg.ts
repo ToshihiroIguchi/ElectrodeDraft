@@ -4,7 +4,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, lineTypeOf, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './dxfReader';
 import { decodeText, plainMText } from './mtext';
 
@@ -32,8 +32,14 @@ export function convertDwg(db: DwgDatabase): ImportResult {
   const notes: string[] = [];
   let curves = 0;
   let wide = 0;
+  let hidden = 0;
   const dimHeight = ((db.header.DIMTXT as number) || 2.5) * ((db.header.DIMSCALE as number) || 1);
 
+  const shown = (e: DwgEntity): boolean => {
+    if (e.isVisible !== false) return true;
+    hidden++;
+    return false;
+  };
   const convert = (src: DwgEntity): Entity[] => {
     const e = src as Raw;
     const color = e.colorIndex && e.colorIndex > 0 && e.colorIndex < 256 ? e.colorIndex : undefined;
@@ -65,12 +71,11 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       case 'POLYLINE_3D': {
         const raw = (e['vertices'] ?? []) as (Pt & { bulge?: number; flag?: number; startWidth?: number; endWidth?: number })[];
         const pts = raw.filter((v) => e.type === 'LWPOLYLINE' || !((v.flag ?? 0) & 16)).map((v) => vertex(xy(v), v.bulge ?? 0));
-        if (pts.length < 2) return [];
         if (e['constantWidth'] || raw.some((v) => v.startWidth || v.endWidth)) wide++;
         // LibreDWG reports the native closed bit (512) for LWPOLYLINE, or the DXF bit (1).
         const flag = (e['flag'] as number) ?? 0;
         const closed = e.type === 'LWPOLYLINE' ? !!(flag & 513) : !!(flag & 1);
-        return ocs({ type: 'polyline', ...common, pts, closed });
+        return ocs(polylineEntity(common, pts, closed));
       }
       case 'SPLINE': {
         curves++;
@@ -112,7 +117,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
           rot: e['rotation'] || 0, cols: arrayCount(e['columnCount']), rows: arrayCount(e['rowCount']),
           dx: e['columnSpacing'] || 0, dy: e['rowSpacing'] || 0,
         });
-        for (const a of (e['attribs'] ?? []) as Raw[]) out.push(...convert({ ...a, type: 'ATTRIB' } as Raw));
+        for (const a of ((e['attribs'] ?? []) as Raw[]).filter(shown)) out.push(...convert({ ...a, type: 'ATTRIB' } as Raw));
         return out;
       }
       case 'SOLID':
@@ -154,7 +159,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
   const list = (src: readonly DwgEntity[]): Entity[] => {
     // LibreDWG lists attributes twice: on their insert and as entities of the space.
     const owned = new Set(src.flatMap((e) => ((e as Raw)['attribs'] ?? []).map((a: DwgEntity) => a.handle)));
-    return src.filter((e) => !e.isInPaperSpace && !owned.has(e.handle)).flatMap(convert);
+    return src.filter((e) => !e.isInPaperSpace && !owned.has(e.handle) && shown(e)).flatMap(convert);
   };
 
   const layers = db.tables.LAYER.entries.map((l) =>
@@ -171,6 +176,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
     .map((b) => ({ name: b.name, base: xy(b.basePoint), entities: list(b.entities) }));
   const entities = list(db.entities);
   if (curves) notes.push(`${curves} spline(s) were converted to polylines.`);
+  if (hidden) notes.push(hiddenNote(hidden));
   if (wide) notes.push(wideNote(wide));
   return finish(layers, blocks, entities, Number(db.header.INSUNITS) || 0, skipped, notes);
 }

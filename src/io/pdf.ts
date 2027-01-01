@@ -42,13 +42,38 @@ const TITLE_H = 24;
 
 /** Drop layers that must not be plotted, including their use inside blocks. */
 export const plotDoc = (doc: Doc, artworkOnly: boolean): Doc =>
-  filterDoc(doc, (l) => l.visible && l.plot, (l) => !artworkOnly || l.fill);
+  filterDoc(doc, (l) => l.visible && l.plot, (l) => !artworkOnly || l.fill, (e) => !artworkOnly || isArtwork(e));
+
+/** Open lines have no printed width, so film only carries closed outlines and lettering. */
+const isArtwork = (e: Entity): boolean => e.type === 'text' || isClosedShape(e);
+
+/** What a film shows and what it leaves out, by layer and object. */
+export function filmContent(doc: Doc): { printed: string[]; omitted: string[]; open: number } {
+  const plot = plotDoc(doc, false);
+  const filled = new Set(doc.layers.filter((l) => l.fill).map((l) => l.name));
+  const printed = new Set<string>();
+  const omitted = new Set<string>();
+  let open = 0;
+  // Layers are already resolved inside the blocks of a plot document.
+  for (const e of [plot.entities, ...Object.values(plot.blocks).map((b) => b.entities)].flat()) {
+    if (e.type === 'insert') continue;
+    if (!filled.has(e.layer)) omitted.add(e.layer);
+    else if (isArtwork(e)) printed.add(e.layer);
+    else open++;
+  }
+  return { printed: [...printed], omitted: [...omitted], open };
+}
 
 /**
  * Keep geometry on layers that pass both tests. Inserts only need the first one, because
  * their content may be on other layers.
  */
-export function filterDoc(doc: Doc, shown: (l: Layer) => boolean, wanted: (l: Layer) => boolean): Doc {
+export function filterDoc(
+  doc: Doc,
+  shown: (l: Layer) => boolean,
+  wanted: (l: Layer) => boolean,
+  keep: (e: Entity) => boolean = () => true,
+): Doc {
   const layers = new Map(doc.layers.map((l) => [l.name, l]));
   const on = (l: Layer | undefined): boolean => !l || (shown(l) && wanted(l));
   const memo = new Map<string, string>();
@@ -69,7 +94,7 @@ export function filterDoc(doc: Doc, shown: (l: Layer) => boolean, wanted: (l: La
         }
         return blocks[copy]!.entities.length ? [{ ...e, layer: name, block: copy }] : [];
       }
-      return on(layers.get(name)) ? [{ ...e, layer: name }] : [];
+      return on(layers.get(name)) && keep(e) ? [{ ...e, layer: name }] : [];
     });
   const entities = filter(doc.entities, null);
   return { layers: doc.layers, blocks, entities };

@@ -1,13 +1,13 @@
 import type { Box, Entity, InsertEntity, Pt } from '../core/types';
 import { blockBounds, bounds, extents, isClosedShape } from '../core/entity';
 import { blockUses, countInstances, defineBlock, ensureLayers, makeInsert, transformAll } from '../core/doc';
-import { fmt, isEmpty, rad, scaling } from '../core/geom';
+import { boxesTouch, fmt, isEmpty, rad, scaling } from '../core/geom';
 import { makeElectrode, type ElectrodeParams } from '../pattern/electrode';
 import { arraySize, fitCounts, stepRepeat, type StepParams } from '../pattern/step';
 import { gravurePlate, meshOpening, screenPlate, seamlessPitch, type GravureParams, type ScreenParams } from '../pattern/plates';
 import { offsetShapes, printedArea, region, subtract, toEntities, unite, type Corner } from '../pattern/polygon';
 import { filterDoc } from '../io/pdf';
-import { gravureCells, type CellShape } from '../pattern/cells';
+import { cellSource, gravureCells, type CellShape } from '../pattern/cells';
 import type { Store } from './store';
 import { openForm, openTable, type Field, type Values } from './dialog';
 import type { CanvasView } from './canvas';
@@ -332,7 +332,13 @@ export function biasDialog(store: Store): void {
 
 export function cellsDialog(store: Store): void {
   const t = shapeTarget(store);
-  const source = region(t.entities);
+  const shapes = cellSource(t.entities);
+  // Cells of an earlier run that are not selected would stay and overlap the new ones.
+  const area = extents(store.doc, shapes);
+  const direct = shapes.every((s) => store.selection.has(s));
+  if (direct && store.entities.some((e) => e.layer === 'CELLS' && isClosedShape(e) && !store.selection.has(e) && boxesTouch(bounds({}, e), area)))
+    throw new Error('This outline already has cells. Select them together with the outline to replace them.');
+  const source = region(shapes);
   const run = (v: Values) =>
     gravureCells(source, {
       shape: v['shape'] as CellShape, pitch: num(v, 'pitch') / 1000, wall: num(v, 'wall') / 1000, angle: rad(num(v, 'angle')),
@@ -359,7 +365,7 @@ export function cellsDialog(store: Store): void {
     onSubmit: (v) => {
       const r = run(v);
       if (!r.cells.length) throw new Error('No cell fits into the pattern.');
-      const outline = v['keep'] ? t.entities.map((e): Entity => ({ ...e, layer: 'OUTLINE' })) : [];
+      const outline = v['keep'] ? shapes.map((e): Entity => ({ ...e, layer: 'OUTLINE' })) : [];
       t.apply([...toEntities(r.cells, 'CELLS'), ...outline]);
     },
   });

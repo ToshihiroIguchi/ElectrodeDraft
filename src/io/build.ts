@@ -1,7 +1,7 @@
-import type { Block, Doc, Entity, Layer, LineType, Pt } from '../core/types';
-import { makeLayer, newDoc } from '../core/doc';
+import type { Block, Doc, Entity, Layer, LineType, Pt, Vertex } from '../core/types';
+import { MAX_COUNT, makeLayer, newDoc } from '../core/doc';
 import { rescaleUnits } from '../core/entity';
-import { dist } from '../core/geom';
+import { boxOf, dist } from '../core/geom';
 
 export interface ImportResult {
   doc: Doc;
@@ -61,6 +61,16 @@ export function splineEntity(common: { layer: string; color?: number }, pts: Pt[
   if (pts.length < 2) return null;
   const closed = pts.length > 3 && dist(pts[0]!, pts.at(-1)!) < 1e-9;
   return { type: 'polyline', ...common, pts: closed ? pts.slice(0, -1) : pts, closed };
+}
+
+/** Many programs repeat the first point instead of setting the closed flag. */
+export function polylineEntity(common: { layer: string; color?: number }, pts: Vertex[], closed: boolean): Entity | null {
+  if (pts.length < 2) return null;
+  const rest = pts.slice(0, -1);
+  const b = boxOf(pts);
+  const meets = dist(pts[0]!, pts.at(-1)!) <= 1e-6 * Math.max(b.x1 - b.x0, b.y1 - b.y0);
+  if (meets && (rest.length > 2 || (rest.length === 2 && rest.some((v) => v.b)))) return { type: 'polyline', ...common, pts: rest, closed: true };
+  return { type: 'polyline', ...common, pts, closed };
 }
 
 /** Assemble an imported document: units, missing layers, broken or cyclic references. */
@@ -151,9 +161,11 @@ export function finish(
   return { doc: { ...newDoc(), layers: layerList, blocks: kept, entities: top }, notes };
 }
 
+export const hiddenNote = (n: number): string => `${n} hidden object(s) were left out.`;
+
 /** Width is part of the printed artwork, so losing it must never go unnoticed. */
 export const wideNote = (n: number): string =>
   `Warning: ${n} polyline(s) with a line width were imported as zero-width centre lines. Check the printed shape.`;
 
-export const arrayCount = (n: number | undefined): number => Math.max(1, Math.min(1_000_000, Math.floor(n || 1)));
+export const arrayCount = (n: number | undefined): number => Math.max(1, Math.min(MAX_COUNT, Math.floor(n || 1)));
 export const scaleOr1 = (n: number | undefined): number => (n ? n : 1);

@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Box, Doc, Entity } from '../src/core/types';
 import { bounds, extents, flatten } from '../src/core/entity';
-import { defineBlock, explode, newDoc } from '../src/core/doc';
+import { MAX_COUNT, defineBlock, explode, newDoc } from '../src/core/doc';
 import { makeElectrode, type ElectrodeParams } from '../src/pattern/electrode';
 import { arraySize, fitCounts, stepRepeat, type StepParams } from '../src/pattern/step';
 import { gravurePlate, meshOpening, screenPlate, seamlessPitch } from '../src/pattern/plates';
 import { area, offsetShapes, printedArea, region, subtract, toEntities, unite } from '../src/pattern/polygon';
-import { gravureCells } from '../src/pattern/cells';
+import { cellSource, gravureCells } from '../src/pattern/cells';
 
 const base: ElectrodeParams = { shape: 'rect', length: 1.2, width: 0.6, cornerRadius: 0, leadLength: 0.2, leadWidth: 0.3, lineWidth: 0.1, gap: 0.15 };
 const areaOf = (e: Entity): number => area(region([e]));
@@ -59,12 +59,10 @@ describe('step and repeat', () => {
     expect(e.reduce((n, x) => n + x.cols * x.rows, 0)).toBe(25);
     expect(e).toHaveLength(name === 'plain' ? 1 : 2);
     const b = extents(docWith(e));
-    if (!q.turn) {
-      expect((b.x0 + b.x1) / 2).toBeCloseTo(10, 9);
-      expect((b.y0 + b.y1) / 2).toBeCloseTo(-5, 9);
-      expect(b.x1 - b.x0).toBeCloseTo(arraySize(q, unit).w, 9);
-      expect(b.y1 - b.y0).toBeCloseTo(arraySize(q, unit).h, 9);
-    }
+    expect((b.x0 + b.x1) / 2).toBeCloseTo(10, 9);
+    expect((b.y0 + b.y1) / 2).toBeCloseTo(-5, 9);
+    expect(b.x1 - b.x0).toBeCloseTo(arraySize(q, unit).w, 9);
+    expect(b.y1 - b.y0).toBeCloseTo(arraySize(q, unit).h, 9);
   });
   it('shifts exactly every second row', () => {
     const list = cells(stepRepeat('B', { ...p, stagger: 'rows', offset: 0.75 }, unit, { x: 0, y: 0 }));
@@ -82,6 +80,21 @@ describe('step and repeat', () => {
       expect(s.w + 1.5).toBeGreaterThan(10);
       expect(s.h + 1).toBeGreaterThan(7.5);
     }
+    // Turned lines stick out on the other side of an off-centre base point.
+    for (const stagger of ['none', 'rows', 'columns'] as const)
+      for (const h of [7.5, 7.9, 8.4]) {
+        const q = { pitchX: 1.5, pitchY: 1, stagger, offset: 0.4, turn: true };
+        const n = fitCounts(q, unit, { w: 10, h });
+        const real = (more: Partial<StepParams>): Box => extents(docWith(stepRepeat('B', { ...q, ...n, ...more }, unit, { x: 0, y: 0 })));
+        const b = real({});
+        expect(b.x1 - b.x0).toBeLessThanOrEqual(10 + 1e-9);
+        expect(b.y1 - b.y0).toBeLessThanOrEqual(h + 1e-9);
+        const wide = real({ cols: n.cols + 1 });
+        const tall = real({ rows: n.rows + 1 });
+        expect(wide.x1 - wide.x0).toBeGreaterThan(10);
+        expect(tall.y1 - tall.y0).toBeGreaterThan(h);
+      }
+    expect(() => stepRepeat('B', { ...p, cols: MAX_COUNT + 1 }, unit, { x: 0, y: 0 })).toThrow(/32767/);
     expect(fitCounts(p, unit, { w: 7, h: 4.5 })).toEqual({ cols: 5, rows: 5 });
     expect(() => fitCounts(p, unit, { w: 0.5, h: 9 })).toThrow(/does not fit/);
   });
@@ -135,6 +148,14 @@ describe('polygons', () => {
   it('unites overlapping shapes', () => {
     expect(area(unite([rect(0, 0, 2, 1), rect(1, 0, 3, 1)]))).toBeCloseTo(3, 9);
   });
+  it('keeps a hole that touches an edge of the outline', () => {
+    const diamond: Entity = { type: 'polyline', layer: 'PATTERN', closed: true, pts: [{ x: 1.3, y: 0 }, { x: 1.8, y: 0.5 }, { x: 1.3, y: 1 }, { x: 0.8, y: 0.5 }] };
+    const cut = subtract(rect(0, 0, 3, 2), [diamond]);
+    expect(area(region(toEntities(cut, 'PATTERN')))).toBeCloseTo(5.5, 6);
+    // The same on a slanted edge, where the contact point is rounded.
+    const loops = [[{ x: 0, y: 0 }, { x: 3, y: 1 }, { x: 0, y: 4 }], [{ x: 1, y: 0.333333 }, { x: 0.5, y: 1 }, { x: 1, y: 1.5 }]];
+    expect(toEntities(loops, 'PATTERN')).toMatchObject([{ type: 'hatch', loops }]);
+  });
   it('reports printed area for every copy', () => {
     const r = defineBlock(newDoc(), 'B', { x: 0, y: 0 }, [rect(0, 0, 1, 0.5)]);
     const q: StepParams = { cols: 300, rows: 200, pitchX: 2, pitchY: 1, stagger: 'rows', offset: 1, turn: true };
@@ -159,6 +180,12 @@ describe('gravure cells', () => {
     expect(Math.min(...rim.map((q) => q.x))).toBeGreaterThanOrEqual(0.05 - 1e-6);
     const some = gravureCells(pattern, { ...p, angle: 0.5, minShare: 0.5 }).cells;
     for (const c of some) expect(area([c])).toBeGreaterThanOrEqual(0.0032 - 1e-9);
+  });
+  it('uses the outline again when cells already exist', () => {
+    const outline = { ...rect(0, 0, 2, 1), layer: 'OUTLINE' };
+    const first = toEntities(gravureCells(pattern, p).cells, 'CELLS');
+    expect(cellSource([...first, outline])).toEqual([outline]);
+    expect(() => cellSource(first)).toThrow(/original outline/);
   });
   it('validates input', () => {
     expect(() => gravureCells(pattern, { ...p, wall: 0.1 })).toThrow();

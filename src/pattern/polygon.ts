@@ -1,7 +1,7 @@
 import { EndType, FillRule, JoinType, areaPathsD, differenceD, inflatePathsD, intersectD, unionD, type PathsD } from 'clipper2-ts';
 import type { Doc, Entity, HatchEntity, PolylineEntity, Pt } from '../core/types';
 import { FINE_TOL, effectiveLayer, flatten, isClosedShape } from '../core/entity';
-import { insideEvenOdd } from '../core/geom';
+import { insideEvenOdd, segDist } from '../core/geom';
 
 /** Decimal places kept by the clipping library: 1 nm. */
 const PRECISION = 6;
@@ -27,7 +27,8 @@ export function toEntities(paths: PathsD, layer: string, color?: number): (Polyl
       : { type: 'polyline', layer, color, closed: true, pts: g.o },
   );
 }
-const onEdge = (p: Pt, loop: readonly Pt[]): boolean => loop.some((q) => Math.abs(q.x - p.x) < 2e-6 && Math.abs(q.y - p.y) < 2e-6);
+/** Clipping rounds to 1 nm, so a hole that touches the outline can lie slightly outside of it. */
+const onEdge = (p: Pt, loop: readonly Pt[]): boolean => loop.some((q, i) => segDist(p, q, loop[(i + 1) % loop.length]!) < 2e-6);
 
 export type Corner = 'sharp' | 'round';
 

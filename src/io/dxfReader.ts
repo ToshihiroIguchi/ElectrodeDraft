@@ -3,7 +3,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU, norm, rad } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, lineTypeOf, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { decodeText, plainMText } from './mtext';
 
 type Tag = readonly [number, string];
@@ -95,6 +95,7 @@ class EntityReader {
   readonly skipped = new Map<string, number>();
   curves = 0;
   wide = 0;
+  hidden = 0;
   skip(type: string): void {
     this.skipped.set(type, (this.skipped.get(type) ?? 0) + 1);
   }
@@ -104,8 +105,11 @@ class EntityReader {
     for (let i = 0; i < recs.length; i++) {
       const r = recs[i]!;
       if (r.type === 'SEQEND' || r.type === 'ATTDEF' || r.type === 'VIEWPORT') continue;
-      if (r.num(67) === 1) {
+      const hidden = r.num(60) === 1;
+      if (r.num(67) === 1 || hidden) {
         // Paper space belongs to the layout, not to the plate geometry.
+        if (hidden && r.num(67) !== 1) this.hidden++;
+        if (r.type === 'INSERT' && r.num(66) === 1) while (recs[i + 1]?.type === 'ATTRIB') i++;
         if (r.type === 'POLYLINE') while (recs[i + 1]?.type === 'VERTEX') i++;
         continue;
       }
@@ -137,9 +141,8 @@ class EntityReader {
     }
     // Skip spline control frame points.
     const pts = vertices.filter((v) => !(v.num(70) & 16)).map((v) => vertex(v.pt(10), v.num(42)));
-    if (pts.length < 2) return null;
     if ([r, ...vertices].some((v) => v.num(40) || v.num(41))) this.wide++;
-    return { type: 'polyline', ...this.common(r), pts, closed: !!(flags & 1) };
+    return polylineEntity(this.common(r), pts, !!(flags & 1));
   }
 
   private one(r: Rec): Entity | null {
@@ -168,7 +171,7 @@ class EntityReader {
           else if (c === 42 && pts.length && n) pts.at(-1)!.b = n;
         }
         if (r.num(43) || r.nums(40).some(Boolean) || r.nums(41).some(Boolean)) this.wide++;
-        return pts.length < 2 ? null : { type: 'polyline', ...common, pts, closed: !!(r.num(70) & 1) };
+        return polylineEntity(common, pts, !!(r.num(70) & 1));
       }
       case 'SPLINE': {
         const ctrl = r.pts(10);
@@ -226,7 +229,7 @@ class EntityReader {
         const p2 = r.pt(14);
         const text = r.str(1) ? plainMText(r.str(1)!) : '';
         return {
-          type: 'dim', ...common, p1, p2, at: r.pt(10), h: this.dimHeight,
+          type: 'dim', ...common, p1, p2, at: r.pt(10), h: this.textHeight(r),
           angle: kind === 1 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : rad(r.num(50)),
           ...(text && text !== '<>' ? { text } : {}),
         };
@@ -236,7 +239,23 @@ class EntityReader {
         return null;
     }
   }
-  dimHeight = 2.5;
+  dimText = 2.5;
+  dimScale = 1;
+  /** Text height of a dimension: its own style override, else the drawing default. */
+  private textHeight(r: Rec): number {
+    let size = this.dimText;
+    let scale = this.dimScale;
+    const start = r.tags.findIndex((t) => t[0] === 1000 && t[1].trim() === 'DSTYLE');
+    // After the opening brace, pairs of group code (1070) and value follow.
+    for (let i = start + 2; start >= 0 && r.tags[i]?.[0] === 1070; i += 2) {
+      const value = Number(r.tags[i + 1]?.[1]);
+      if (!(value > 0)) continue;
+      const code = Number(r.tags[i]![1]);
+      if (code === 140) size = value;
+      else if (code === 40) scale = value;
+    }
+    return size * scale;
+  }
 
   private hatch(r: Rec, common: { layer: string; color?: number }): Entity | null {
     const t = r.tags;
@@ -372,7 +391,8 @@ export function readDxf(text: string): ImportResult {
     );
   }
   const reader = new EntityReader();
-  reader.dimHeight = (Number(header.get('$DIMTXT')) || 2.5) * (Number(header.get('$DIMSCALE')) || 1);
+  reader.dimText = Number(header.get('$DIMTXT')) || 2.5;
+  reader.dimScale = Number(header.get('$DIMSCALE')) || 1;
   const blocks: Block[] = [];
   const recs = records(sections.get('BLOCKS') ?? []);
   for (let i = 0; i < recs.length; i++) {
@@ -387,6 +407,7 @@ export function readDxf(text: string): ImportResult {
   const entities = reader.list(records(sections.get('ENTITIES') ?? []));
   const notes: string[] = [];
   if (reader.curves) notes.push(`${reader.curves} spline(s) were converted to polylines.`);
+  if (reader.hidden) notes.push(hiddenNote(reader.hidden));
   if (reader.wide) notes.push(wideNote(reader.wide));
   return finish(layers, blocks, entities, Number(header.get('$INSUNITS')) || 0, reader.skipped, notes);
 }

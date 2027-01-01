@@ -5,9 +5,9 @@ import { bounds, extents } from '../src/core/entity';
 import { makeInsert, makeLayer, newDoc } from '../src/core/doc';
 import { decodeDxf, readDxf } from '../src/io/dxfReader';
 import { writeDxf } from '../src/io/dxfWriter';
-import { readDwg } from '../src/io/dwg';
+import { convertDwg, readDwg } from '../src/io/dwg';
 import { plainMText } from '../src/io/mtext';
-import { pdfLayout, plotDoc, writePdf, type PdfOptions } from '../src/io/pdf';
+import { pdfLayout, filmContent, plotDoc, writePdf, type PdfOptions } from '../src/io/pdf';
 import { loadLib } from './helpers';
 
 const layer = 'PATTERN';
@@ -76,6 +76,28 @@ describe('DXF', () => {
     expect(r.notes.join(' ')).toMatch(/3DFACE \(1\)/);
     expect(r.notes.join(' ')).toMatch(/line width/);
   });
+  it('closes outlines whose ends meet', () => {
+    const pts = (list: number[][]): string => list.map(([x, y, b]) => `10\n${x}\n20\n${y}\n${b ? `42\n${b}\n` : ''}`).join('');
+    const poly = (list: number[][]): string => `0\nLWPOLYLINE\n8\nA\n70\n0\n${pts(list)}`;
+    const old = `0\nPOLYLINE\n8\nA\n70\n0\n${[[0, 0], [1, 0], [1, 1], [0, 0]].map((v) => `0\nVERTEX\n8\nA\n${pts([v])}`).join('')}0\nSEQEND\n`;
+    const r = readDxf(file(
+      poly([[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]) + poly([[0, 0, 1], [1, 0, 1], [0, 0]]) + old +
+      poly([[0, 0], [1, 0], [0, 0]]) + poly([[0, 0], [1, 0], [1, 1], [0, 0.01]])));
+    expect(r.doc.entities.map((e) => e.type === 'polyline' && [e.closed, e.pts.length])).toEqual([[true, 4], [true, 2], [true, 3], [false, 3], [false, 4]]);
+  });
+  it('leaves out hidden objects together with their parts', () => {
+    const r = readDxf(file(
+      '0\nPOLYLINE\n8\nA\n60\n1\n0\nVERTEX\n10\n0\n20\n0\n0\nVERTEX\n10\n1\n20\n0\n0\nSEQEND\n' +
+      '0\nINSERT\n2\nX\n60\n1\n66\n1\n0\nATTRIB\n1\nhidden\n0\nSEQEND\n' +
+      '0\nCIRCLE\n8\nA\n60\n0\n10\n0\n20\n0\n40\n1\n'));
+    expect(r.doc.entities.map((e) => e.type)).toEqual(['circle']);
+    expect(r.notes.join(' ')).toMatch(/2 hidden object/);
+  });
+  it('keeps the text height of each dimension', () => {
+    const small: Entity = { type: 'dim', layer: 'NOTES', p1: { x: 0, y: 0 }, p2: { x: 1.2, y: 0 }, at: { x: 1.2, y: 0.3 }, angle: 0, h: 0.1 };
+    const r = readDxf(writeDxf({ ...doc, entities: [small, { ...small, h: 4 }] }));
+    expect(r.doc.entities.map((e) => e.type === 'dim' && e.h)).toEqual([0.1, 4]);
+  });
   it('drops cyclic and missing block references', () => {
     const block = (n: string, ref: string): string => `0\nBLOCK\n2\n${n}\n10\n0\n20\n0\n0\nINSERT\n2\n${ref}\n10\n0\n20\n0\n0\nENDBLK\n`;
     const r = readDxf(`0\nSECTION\n2\nBLOCKS\n${block('A', 'B')}${block('B', 'a')}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nINSERT\n2\nA\n0\nINSERT\n2\nNONE\n0\nENDSEC\n0\nEOF\n`);
@@ -105,6 +127,17 @@ describe('DWG', () => {
   }, 30_000);
 });
 
+it('leaves out hidden DWG objects', async () => {
+  const b = readFileSync('tests/fixtures/libredwg_sample_2018.dwg');
+  const lib = await loadLib();
+  const data = lib.dwg_read_data(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer, 0)!;
+  const db = lib.convert(data);
+  db.entities.find((e) => e.type === 'CIRCLE')!.isVisible = false;
+  const r = convertDwg(db);
+  expect(r.doc.entities.some((e) => e.type === 'circle')).toBe(false);
+  expect(r.notes.join(' ')).toMatch(/1 hidden object/);
+}, 30_000);
+
 describe('PDF', () => {
   const options: PdfOptions = { pageW: 420, pageH: 297, margin: 10, scale: null, mirror: false, negative: false, mono: true, artworkOnly: false, lineWidth: 0.13, titleBlock: null };
   it('fits, checks the page size and filters layers', () => {
@@ -113,6 +146,13 @@ describe('PDF', () => {
     expect(pdfLayout(plot, options).fits).toBe(true);
     expect(pdfLayout(plot, { ...options, scale: 50 }).fits).toBe(false);
     expect(() => pdfLayout(plotDoc(newDoc(), false), options)).toThrow(/nothing to plot/);
+  });
+  it('prints only closed artwork on film and names the rest', () => {
+    const c = filmContent(doc);
+    expect(c.printed.sort()).toEqual(['MARKS', 'PATTERN']);
+    expect(c.omitted).toEqual(expect.arrayContaining(['CENTER', 'NOTES']));
+    expect(c.open).toBe(1);
+    expect(plotDoc(doc, true).entities.some((e) => e.type === 'line')).toBe(false);
   });
   it('stays small for huge arrays and has a valid cross-reference table', async () => {
     const big: Doc = { ...doc, entities: [makeInsert('電極 A', { x: 0, y: 0 }, { cols: 1000, rows: 1000, dx: 2, dy: 2 })] };

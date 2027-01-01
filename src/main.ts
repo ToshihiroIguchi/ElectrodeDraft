@@ -1,6 +1,6 @@
 import './ui/style.css';
 import type { Entity } from './core/types';
-import { explode, newDoc, spaceEntities } from './core/doc';
+import { blockUses, explode, newDoc, spaceEntities } from './core/doc';
 import { fmt } from './core/geom';
 import { Store } from './ui/store';
 import { CanvasView } from './ui/canvas';
@@ -91,6 +91,9 @@ const copySelection = (): void => {
 const paste = (): void => {
   const items = clipboard.filter((e) => e.type !== 'insert' || store.doc.blocks[e.block]);
   if (!items.length) throw new Error('There is nothing to paste.');
+  const { space } = store;
+  if (space !== null && items.some((e) => e.type === 'insert' && blockUses(store.doc, e.block, space)))
+    throw new Error(`Block "${space}" cannot be pasted into itself.`);
   canvas.start('paste', pasteTool(items));
 };
 const undo = (): void => {

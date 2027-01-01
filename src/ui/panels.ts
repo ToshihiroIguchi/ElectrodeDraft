@@ -1,7 +1,7 @@
 import type { Entity, InsertEntity, Layer, LineType } from '../core/types';
 import { blockBounds, bounds } from '../core/entity';
 import { aciHex } from '../core/color';
-import { blockUses, cleanName, countInstances, makeInsert, makeLayer } from '../core/doc';
+import { MAX_COUNT, blockUses, cleanName, countInstances, makeInsert, makeLayer } from '../core/doc';
 import { deg, fmt, isEmpty, rad } from '../core/geom';
 import type { Store } from './store';
 import type { CanvasView } from './canvas';
@@ -26,7 +26,7 @@ const positive = (v: number): number => {
   return v;
 };
 const count = (v: number): number => {
-  if (!Number.isInteger(v) || v < 1 || v > 1_000_000) throw new Error('Enter a whole number of at least 1.');
+  if (!Number.isInteger(v) || v < 1 || v > MAX_COUNT) throw new Error(`Enter a whole number from 1 to ${MAX_COUNT}.`);
   return v;
 };
 const nonZero = (v: number): number => {

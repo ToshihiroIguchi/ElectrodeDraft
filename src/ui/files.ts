@@ -5,7 +5,7 @@ import { importAsBlock, makeInsert } from '../core/doc';
 import { decodeDxf, readDxf } from '../io/dxfReader';
 import { writeDxf, type DxfVersion } from '../io/dxfWriter';
 import type { ImportResult } from '../io/build';
-import { MAX_PAGE, PAPER, pdfLayout, plotDoc, writePdf, type PdfOptions } from '../io/pdf';
+import { MAX_PAGE, PAPER, filmContent, pdfLayout, plotDoc, writePdf, type PdfOptions } from '../io/pdf';
 import type { Store } from './store';
 import { openForm, type Values } from './dialog';
 import { placeTool } from './tools';
@@ -57,7 +57,7 @@ function pdfOptions(doc: Doc, v: Values): PdfOptions {
   let pageH: number;
   if (film || v['paper'] === 'auto') {
     const b = extents(plotDoc(doc, film));
-    if (isEmpty(b)) throw new Error(film ? 'No visible layer with the "Fill" property contains artwork.' : 'There is nothing to plot.');
+    if (isEmpty(b)) throw new Error(film ? 'No visible layer with the "Fill" property contains closed artwork.' : 'There is nothing to plot.');
     if (scale === null) throw new Error('Choose a fixed scale when the page follows the drawing.');
     const strip = !film && v['title'] ? 24 : 0;
     pageW = Math.max((b.x1 - b.x0) * scale, strip ? 180 : 1) + 2 * margin;
@@ -90,6 +90,7 @@ export function pdfDialog(store: Store): void {
     title: 'Export PDF',
     submit: 'Export PDF',
     remember: true,
+    subject: store.drawing,
     fields: [
       { key: 'kind', label: 'Output', type: 'select', options: [['sheet', 'Drawing sheet'], ['film', 'Artwork film 1:1']] },
       { key: 'paper', label: 'Paper', type: 'select', value: 'A3', options: [...Object.keys(PAPER).map((k): [string, string] => [k, k]), ['auto', 'Match drawing size']], showIf: sheet },
@@ -102,18 +103,25 @@ export function pdfDialog(store: Store): void {
       { key: 'negative', label: 'Negative', type: 'check', value: false, hint: 'Clear pattern on black.', showIf: (v) => v['kind'] === 'film' },
       { key: 'title', label: 'Title block', type: 'check', value: true, showIf: sheet },
       { key: 'company', label: 'Company', type: 'text', showIf: titled },
-      { key: 'name', label: 'Title', type: 'text', value: store.fileName, showIf: titled },
-      { key: 'no', label: 'Drawing no.', type: 'text', showIf: titled },
-      { key: 'rev', label: 'Revision', type: 'text', value: '0', showIf: titled },
+      { key: 'name', label: 'Title', type: 'text', own: true, value: store.fileName, showIf: titled },
+      { key: 'no', label: 'Drawing no.', type: 'text', own: true, showIf: titled },
+      { key: 'rev', label: 'Revision', type: 'text', own: true, value: '0', showIf: titled },
       { key: 'author', label: 'Drawn by', type: 'text', showIf: titled },
-      { key: 'date', label: 'Date', type: 'date', value: today, showIf: titled },
-      { key: 'note', label: 'Note', type: 'text', showIf: titled },
+      { key: 'date', label: 'Date', type: 'date', own: true, value: today, showIf: titled },
+      { key: 'note', label: 'Note', type: 'text', own: true, showIf: titled },
     ],
     summary: (v) => {
       const o = pdfOptions(store.doc, v);
       const l = pdfLayout(plotDoc(store.doc, o.artworkOnly), o);
       if (!l.fits) throw new Error(`At ${scaleLabel(l.scale)} the drawing needs ${fmt((l.box.x1 - l.box.x0) * l.scale, 1)} x ${fmt((l.box.y1 - l.box.y0) * l.scale, 1)} mm, but the page offers ${fmt(l.areaW, 1)} x ${fmt(l.areaH, 1)} mm.`);
-      return `Page ${fmt(o.pageW, 2)} x ${fmt(o.pageH, 2)} mm (limit ${Math.floor(MAX_PAGE)} mm), scale ${scaleLabel(l.scale)}.`;
+      let film = '';
+      if (o.artworkOnly) {
+        const c = filmContent(store.doc);
+        film = `\nPrinted layers: ${c.printed.join(', ')}.`;
+        if (c.omitted.length) film += `\nLeft out because "Fill" is off: ${c.omitted.join(', ')}.`;
+        if (c.open) film += `\nWarning: ${c.open} open object(s) on printed layers are left out. Only closed outlines and text are printed.`;
+      }
+      return `Page ${fmt(o.pageW, 2)} x ${fmt(o.pageH, 2)} mm (limit ${Math.floor(MAX_PAGE)} mm), scale ${scaleLabel(l.scale)}.${film}`;
     },
     onSubmit: async (v) => {
       const o = pdfOptions(store.doc, v);

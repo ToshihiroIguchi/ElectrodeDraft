@@ -16,6 +16,8 @@ export class Store {
   selection = new Set<Entity>();
   layer = 'PATTERN';
   fileName = 'untitled';
+  /** Number of the loaded drawing; changes whenever another one is opened. */
+  drawing = 0;
   /** Ghost copy of the pattern shifted like the next printed sheet, or null. */
   ghost: { dx: number; dy: number } | null = null;
   private past: Snapshot[] = [];
@@ -70,6 +72,7 @@ export class Store {
     this.past = [];
     this.future = [];
     this.fileName = fileName;
+    this.drawing++;
     this.doc = doc;
     this.layer = doc.layers.some((l) => l.name === 'PATTERN') ? 'PATTERN' : doc.layers[0]!.name;
     this.settle();

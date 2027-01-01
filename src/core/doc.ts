@@ -12,6 +12,9 @@ export const makeLayer = (name: string, patch: Partial<Layer> = {}): Layer => ({
   ...patch,
 });
 
+/** Largest column or row count of an array: DXF stores it as a signed 16-bit integer. */
+export const MAX_COUNT = 32_767;
+
 /** Layers the plate tools write to. */
 export const STANDARD_LAYERS: Record<string, Partial<Layer>> = {
   PATTERN: { color: 30, fill: true },

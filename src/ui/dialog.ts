@@ -10,6 +10,8 @@ export interface Field {
   options?: [string, string][];
   showIf?: (v: Values) => boolean;
   hint?: string;
+  /** Belongs to one drawing: remembered only while the form's `subject` stays the same. */
+  own?: boolean;
 }
 export interface FormSpec {
   title: string;
@@ -22,6 +24,7 @@ export interface FormSpec {
   onSubmit: (v: Values) => void | Promise<void>;
   /** Reuse the last entered values the next time. */
   remember?: boolean;
+  subject?: number;
 }
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -38,7 +41,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
 }
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-const memory = new Map<string, Values>();
+const memory = new Map<string, { values: Values; subject?: number }>();
 let counter = 0;
 
 export function openForm(spec: FormSpec): void {
@@ -58,7 +61,7 @@ export function openForm(spec: FormSpec): void {
       rows.push({ field: f, row });
       continue;
     }
-    const initial = last?.[f.key] ?? f.value ?? '';
+    const initial = (f.own && last?.subject !== spec.subject ? undefined : last?.values[f.key]) ?? f.value ?? '';
     let input: HTMLInputElement | HTMLSelectElement;
     if (f.type === 'select') {
       input = el('select', { id: `${id}-${f.key}` }, ...f.options!.map(([v, t]) => el('option', { value: v }, t)));
@@ -128,7 +131,7 @@ export function openForm(spec: FormSpec): void {
     try {
       check(v);
       await spec.onSubmit(v);
-      if (spec.remember) memory.set(spec.title, v);
+      if (spec.remember) memory.set(spec.title, { values: v, subject: spec.subject });
       dialog.close();
     } catch (e) {
       problem.textContent = message(e);
