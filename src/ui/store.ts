@@ -6,7 +6,6 @@ interface Snapshot {
   space: string | null;
 }
 const LIMIT = 200;
-const KEY = 'electrodedraft.session.v1';
 
 /** Application state. The document is immutable, so undo only keeps references. */
 export class Store {
@@ -23,9 +22,6 @@ export class Store {
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   private listeners: (() => void)[] = [];
-  private timer: ReturnType<typeof setTimeout> | undefined;
-  /** False once a change could not be stored in the browser. */
-  saved = true;
 
   get entities(): Entity[] {
     return spaceEntities(this.doc, this.space);
@@ -49,7 +45,6 @@ export class Store {
     if (!this.doc.layers.some((l) => l.name === this.layer)) this.layer = this.doc.layers[0]!.name;
     const have = new Set(this.entities);
     this.selection = new Set([...selection].filter((e) => have.has(e)));
-    this.autosave();
     this.changed();
   }
   /** Replace the entities of the current space. */
@@ -102,36 +97,5 @@ export class Store {
   }
   get canRedo(): boolean {
     return this.future.length > 0;
-  }
-
-  private autosave(): void {
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.flush(), 400);
-  }
-  flush(): void {
-    clearTimeout(this.timer);
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ fileName: this.fileName, doc: this.doc }));
-      this.saved = true;
-    } catch {
-      // Too large for browser storage, or storage is blocked.
-      this.saved = false;
-      try {
-        localStorage.removeItem(KEY);
-      } catch {
-        /* storage unavailable */
-      }
-    }
-  }
-  restore(): boolean {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as { fileName: string; doc: Doc } | null;
-      if (!s || !Array.isArray(s.doc.layers) || !s.doc.layers.length || !Array.isArray(s.doc.entities) || !s.doc.blocks) return false;
-      if (!s.doc.entities.length && !Object.keys(s.doc.blocks).length) return false;
-      this.load(s.doc, s.fileName);
-      return true;
-    } catch {
-      return false;
-    }
   }
 }

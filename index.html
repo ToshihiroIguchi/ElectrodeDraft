@@ -16,6 +16,12 @@
     <nav id="tools" aria-label="Draw and modify"></nav>
     <main id="canvas">
       <div id="space" hidden><span id="space-name"></span><button id="space-done" type="button">Done</button></div>
+      <div id="session" role="alert" hidden>
+        <span id="session-text"></span>
+        <button id="session-load" type="button">Load saved drawing</button>
+        <button id="session-keep" type="button">Save this one instead</button>
+        <button id="session-dxf" type="button">Save DXF</button>
+      </div>
       <div id="ghost" hidden>Layer shift preview is on</div>
     </main>
     <aside>

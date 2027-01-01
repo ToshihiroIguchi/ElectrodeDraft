@@ -95,7 +95,9 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 - Paper space layouts are ignored.
 - Japanese text in PDFs uses a standard font that is not embedded, so the viewer supplies it.
 - Bias, unite, subtract and cells replace arcs by polygons with a tolerance of 0.05 µm.
-- The browser keeps the last session as a convenience. Save a DXF file to keep your work.
+- The browser saves the drawing automatically and restores it on the next visit, without the undo
+  history. It keeps one drawing for all tabs: when another tab has saved, a warning lets you choose
+  which one to keep. Clearing the browser data deletes it, so save a DXF file to keep your work.
 
 ## Development
 

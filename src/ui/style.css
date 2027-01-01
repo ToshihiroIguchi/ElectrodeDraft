@@ -78,7 +78,7 @@ header {
 #canvas { grid-area: canvas; position: relative; overflow: hidden; background: var(--canvas); }
 #canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
 #canvas canvas:last-of-type { cursor: crosshair; outline: none; }
-#space, #ghost {
+#space, #session, #ghost {
   position: absolute;
   z-index: 1;
   top: 10px;
@@ -93,6 +93,8 @@ header {
   background: #f6e3d8;
 }
 #space button { background: var(--accent); color: #fff; }
+#session { top: 52px; width: max-content; background: #fff1ec; color: var(--problem); }
+#session button { border-color: currentColor; }
 #ghost { top: auto; bottom: 10px; padding: 4px 12px; background: #123a44; color: #bfeaf3; pointer-events: none; }
 
 aside { grid-area: side; display: flex; flex-direction: column; border-left: 1px solid var(--line); min-height: 0; }
