@@ -64,6 +64,14 @@ describe('step and repeat', () => {
     expect(b.x1 - b.x0).toBeCloseTo(arraySize(q, unit).w, 9);
     expect(b.y1 - b.y0).toBeCloseTo(arraySize(q, unit).h, 9);
   });
+  it('turns cells about their own centre, so the gap between rows stays', () => {
+    // Base point in the corner of the block: 0.6 mm high cells at a pitch of 0.75 mm.
+    const cell: Box = { x0: 0, y0: 0, x1: 1.2, y1: 0.6 };
+    const doc = defineBlock(newDoc(), 'B', { x: 0, y: 0 }, [rect(0, 0, 1.2, 0.6)]).doc;
+    const list = stepRepeat('B', { ...p, cols: 1, rows: 4, pitchX: 2, pitchY: 0.75, turn: true }, cell, { x: 0, y: 0 })
+      .flatMap((x) => explode(doc, x)).map((x) => bounds({}, x)).sort((a, b) => a.y0 - b.y0);
+    list.slice(1).forEach((b, i) => expect(b.y0 - list[i]!.y1).toBeCloseTo(0.15, 9));
+  });
   it('shifts exactly every second row', () => {
     const list = cells(stepRepeat('B', { ...p, stagger: 'rows', offset: 0.75 }, unit, { x: 0, y: 0 }));
     const rows = [...Map.groupBy(list, (b) => b.y0.toFixed(6))].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, r]) => Math.min(...r.map((b) => b.x0)));
@@ -80,7 +88,7 @@ describe('step and repeat', () => {
       expect(s.w + 1.5).toBeGreaterThan(10);
       expect(s.h + 1).toBeGreaterThan(7.5);
     }
-    // Turned lines stick out on the other side of an off-centre base point.
+    // Turned lines take the same room as plain ones.
     for (const stagger of ['none', 'rows', 'columns'] as const)
       for (const h of [7.5, 7.9, 8.4]) {
         const q = { pitchX: 1.5, pitchY: 1, stagger, offset: 0.4, turn: true };
@@ -119,6 +127,9 @@ describe('plates', () => {
     expect(e.filter((x) => x.layer === 'MARKS')).toHaveLength(4);
     expect(() => screenPlate({ ...screen, printW: 290 })).toThrow(/larger than the frame/);
     expect(() => screenPlate({ ...screen, wire: 80 })).toThrow(/thicker/);
+    // Opening 270 mm: the area fits, but marks at 137.5 mm would sit on the frame.
+    expect(() => screenPlate({ ...screen, printW: 265 })).toThrow(/marks do not fit/);
+    expect(screenPlate({ ...screen, printW: 265, markSize: 0 }).length).toBeGreaterThan(0);
   });
   it('draws and validates a gravure plate', () => {
     const g = { title: 'G', circumference: 400, faceWidth: 300, printWidth: 200, cellDepth: 20, cellPitch: 100, wall: 15, method: '', plating: '', ...marks };
@@ -144,6 +155,11 @@ describe('polygons', () => {
     expect(ring).toHaveLength(1);
     expect(ring[0]!.type).toBe('hatch');
     expect(area(offsetShapes(ring, -0.1, 'sharp'))).toBeCloseTo(3.8 ** 2 - 2.2 ** 2, 6);
+  });
+  it('does not let a hatch cancel the outline around it', () => {
+    const hatch: Entity = { type: 'hatch', layer: 'PATTERN', solid: true, loops: [[{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }]] };
+    expect(area(region([rect(0, 0, 2, 2), hatch]))).toBeCloseTo(4, 9);
+    expect(area(region([rect(0, 0, 2, 2), rect(0.5, 0.5, 1, 1)]))).toBeCloseTo(3.75, 9);
   });
   it('unites overlapping shapes', () => {
     expect(area(unite([rect(0, 0, 2, 1), rect(1, 0, 3, 1)]))).toBeCloseTo(3, 9);
@@ -180,6 +196,14 @@ describe('gravure cells', () => {
     expect(Math.min(...rim.map((q) => q.x))).toBeGreaterThanOrEqual(0.05 - 1e-6);
     const some = gravureCells(pattern, { ...p, angle: 0.5, minShare: 0.5 }).cells;
     for (const c of some) expect(area([c])).toBeGreaterThanOrEqual(0.0032 - 1e-9);
+  });
+  it('keeps a small hole inside one cell', () => {
+    const q = { ...p, minShare: 0.1 };
+    const full = gravureCells(pattern, q);
+    const hole = gravureCells(region([rect(0, 0, 2, 1), rect(0.99, 0.49, 1.01, 0.51)]), q);
+    expect(hole.count).toBe(full.count);
+    expect(area(full.cells) - area(hole.cells)).toBeCloseTo(0.0004, 7);
+    expect(area(region(toEntities(hole.cells, 'CELLS')))).toBeCloseTo(area(hole.cells), 7);
   });
   it('uses the outline again when cells already exist', () => {
     const outline = { ...rect(0, 0, 2, 1), layer: 'OUTLINE' };

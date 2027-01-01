@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Entity, InsertEntity, Vertex } from '../src/core/types';
 import { bounds, cellsInBox, dimText, findSnap, flatten, hit, transform } from '../src/core/entity';
 import { TAU, mirroring, rotation, scaling, translation } from '../src/core/geom';
-import { countInstances, explode, makeInsert, newDoc } from '../src/core/doc';
+import { adopt, countInstances, defineBlock, explode, makeInsert, makeLayer, newDoc, touchesLayer } from '../src/core/doc';
 import { parseInput } from '../src/ui/canvas';
 
 const layer = 'PATTERN';
@@ -83,6 +83,36 @@ describe('arrays', () => {
   });
   it('moves without rounding', () => {
     expect(transform(square, translation(0.1, 0))).toMatchObject({ pts: [{ x: 0.1, y: 0 }, { x: 1.1, y: 0 }, { x: 1.1, y: 1 }, { x: 0.1, y: 1 }] });
+  });
+});
+
+describe('copies between drawings', () => {
+  const circle = (r: number): Entity => ({ type: 'circle', layer: 'SILVER', c: { x: 0, y: 0 }, r });
+  const draw = (r: number) => defineBlock({ ...newDoc(), layers: [...newDoc().layers, makeLayer('SILVER', { color: 4, fill: true })] }, 'ELECTRODE', { x: 0, y: 0 }, [circle(r)]).doc;
+  const items = [makeInsert('ELECTRODE', { x: 5, y: 5 })];
+  const radius = (r: ReturnType<typeof adopt>): unknown => explode(r.doc, r.entities[0]!)[0];
+
+  it('brings the copied block along when the name is taken by another one', () => {
+    const r = adopt(draw(9), draw(1), items, false);
+    expect(radius(r)).toMatchObject({ r: 1 });
+    expect(Object.keys(r.doc.blocks)).toHaveLength(2);
+    // Pasting again finds the block that came with the first paste.
+    expect(Object.keys(adopt(r.doc, draw(1), items, false).doc.blocks)).toHaveLength(2);
+  });
+  it('adds missing blocks and layers, and reuses equal ones', () => {
+    const r = adopt(newDoc(), draw(1), items, false);
+    expect(radius(r)).toMatchObject({ r: 1 });
+    expect(r.doc.layers.find((l) => l.name === 'SILVER')).toMatchObject({ color: 4, fill: true });
+    const d = draw(1);
+    expect(adopt(d, draw(1), items, false).doc).toBe(d);
+  });
+  it('follows the current block within one drawing', () => {
+    expect(radius(adopt(draw(9), draw(1), items, true))).toMatchObject({ r: 9 });
+  });
+  it('finds layers inside blocks', () => {
+    const e = { ...items[0]!, layer: '0' };
+    expect(touchesLayer(draw(1), e, new Set(['SILVER']))).toBe(true);
+    expect(touchesLayer(draw(1), e, new Set(['MARKS']))).toBe(false);
   });
 });
 

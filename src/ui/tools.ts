@@ -13,6 +13,8 @@ export interface Request {
   base?: Pt;
   /** Typed plain numbers are returned as numbers instead of distances along the cursor. */
   number?: boolean;
+  /** Typing 0 is a command of its own here; other numbers are distances. */
+  zero?: boolean;
   preview?: (p: Pt) => Entity[];
 }
 /** null means "finish" (Enter or right click). */
@@ -41,7 +43,8 @@ const ghost = (list: readonly Entity[], m: Mat): Entity[] =>
 
 function applyTo(c: ToolContext, list: readonly Entity[], m: Mat, keep: boolean): void {
   const moved = transformAll(list, m);
-  if (keep) c.store.add(moved);
+  // Copies belong to the user, so generating the plate again must not remove them.
+  if (keep) c.store.add(moved.map(({ plate: _plate, ...e }) => e as Entity));
   else c.store.replace(new Map(list.map((e, i) => [e, [moved[i]!]])));
 }
 
@@ -64,7 +67,7 @@ function* polyline(c: ToolContext): Tool {
       kind: 'point',
       prompt: pts.length < 3 ? 'Polyline: next point' : 'Polyline: next point (Enter to close, type 0 to finish open)',
       ...(base ? { base, preview: (p: Pt) => [make([...pts, p], false)] } : {}),
-      number: pts.length >= 3,
+      zero: pts.length >= 3,
     };
     if (isPt(r)) {
       // Clicking the start point closes the outline.
@@ -73,11 +76,8 @@ function* polyline(c: ToolContext): Tool {
       continue;
     }
     if (typeof r === 'number') {
-      if (r === 0) {
-        c.store.add([make(pts, false)]);
-        return;
-      }
-      continue;
+      c.store.add([make(pts, false)]);
+      return;
     }
     break;
   }

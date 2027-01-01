@@ -13,6 +13,8 @@ export interface Common {
   layer: string;
   /** AutoCAD Color Index; undefined means "by layer". */
   color?: number;
+  /** Made by the plate tools, and replaced when the plate is generated again. */
+  plate?: boolean;
 }
 
 export interface LineEntity extends Common {
@@ -87,6 +89,8 @@ export interface DimEntity extends Common {
   angle: number;
   h: number;
   text?: string;
+  /** The displayed value is the measured length times this factor (DXF DIMLFAC), for enlarged views. */
+  factor?: number;
 }
 export interface PointEntity extends Common {
   type: 'point';

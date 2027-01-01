@@ -232,7 +232,7 @@ class Content {
   /** Content stream for a list of entities in their local coordinates (mm). */
   draw(entities: readonly Entity[], k = 1): string {
     let s = '';
-    const fills = new Map<string, string>();
+    const fills = new Map<string, { ink: string; d: string }>();
     const strokes = new Map<string, string>();
     const join = (m: Map<string, string>, key: string, v: string): void => void m.set(key, (m.get(key) ?? '') + v);
     const visit = (list: readonly Entity[]): void => {
@@ -240,8 +240,12 @@ class Content {
         if (e.type === 'text') s += this.text(e);
         else if (e.type === 'dim') visit(dimGeometry(e));
         else if (e.type === 'insert') s += this.insert(e, k);
-        else if (e.type === 'hatch' && e.solid && !this.fills.has(e.layer)) s += `${this.ink(e)} rg\n${this.path(e)}f*\n`;
-        else if (this.fills.has(e.layer) && isClosedShape(e)) join(fills, `${e.layer}|${this.ink(e)}`, this.path(e));
+        else if (e.type === 'hatch' && (e.solid || this.fills.has(e.layer))) s += `${this.ink(e)} rg\n${this.path(e)}f*\n`;
+        else if (this.fills.has(e.layer) && isClosedShape(e)) {
+          const f = fills.get(e.layer);
+          if (f) f.d += this.path(e);
+          else fills.set(e.layer, { ink: this.ink(e), d: this.path(e) });
+        }
         else if (e.type === 'point') {
           const r = (this.stroke / k) * 2;
           const d = `${n6(e.p.x - r)} ${n6(e.p.y)} m\n${n6(e.p.x + r)} ${n6(e.p.y)} l\n${n6(e.p.x)} ${n6(e.p.y - r)} m\n${n6(e.p.x)} ${n6(e.p.y + r)} l\n`;
@@ -254,7 +258,7 @@ class Content {
     };
     visit(entities);
     // Overlaps within a layer follow the even-odd rule, as on screen.
-    for (const [key, d] of fills) s += `${key.slice(key.lastIndexOf('|') + 1)} rg\n${d}f*\n`;
+    for (const { ink, d } of fills.values()) s += `${ink} rg\n${d}f*\n`;
     const unit = this.stroke / k;
     for (const [key, d] of strokes) {
       const [ink, lt] = key.split('|');

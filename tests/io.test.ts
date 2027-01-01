@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import type { Doc, Entity } from '../src/core/types';
-import { bounds, extents } from '../src/core/entity';
+import { bounds, dimText, extents } from '../src/core/entity';
 import { makeInsert, makeLayer, newDoc } from '../src/core/doc';
 import { decodeDxf, readDxf } from '../src/io/dxfReader';
 import { writeDxf } from '../src/io/dxfWriter';
 import { convertDwg, readDwg } from '../src/io/dwg';
-import { plainMText } from '../src/io/mtext';
+import { plainMText, wrapText } from '../src/io/mtext';
 import { pdfLayout, filmContent, plotDoc, writePdf, type PdfOptions } from '../src/io/pdf';
 import { loadLib } from './helpers';
 
@@ -162,5 +163,101 @@ describe('PDF', () => {
     const start = Number(/startxref\n(\d+)/.exec(text)![1]);
     expect(text.slice(start, start + 4)).toBe('xref');
     [...text.slice(start).matchAll(/^(\d{10}) 00000 n/gm)].forEach((m, i) => expect(text.slice(Number(m[1])).startsWith(`${i + 1} 0 obj`)).toBe(true));
+  });
+});
+
+describe('foreign drawings', () => {
+  const file = (entities: string, tables = ''): string =>
+    `0\nSECTION\n2\nTABLES\n${tables}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
+  const dim = (extra: string): string => `0\nDIMENSION\n8\nA\n70\n0\n${extra}10\n12\n20\n3\n13\n0\n23\n0\n14\n12\n24\n0\n`;
+  const style = (name: string, factor: number): string => `0\nDIMSTYLE\n2\n${name}\n140\n3\n40\n1\n144\n${factor}\n`;
+
+  it('applies the value factor of the dimension style or its override', () => {
+    const over = (v: number): string => `1001\nACAD\n1000\nDSTYLE\n1002\n{\n1070\n144\n1040\n${v}\n1002\n}\n`;
+    const r = readDxf(file(dim('3\nENLARGED\n') + dim('3\nPAPER\n') + dim('3\nENLARGED\n') + over(0.5), style('Enlarged', 0.1) + style('Paper', -0.1)));
+    const shown = (d: Doc) => d.entities.map((e) => e.type === 'dim' && [dimText(e), e.h]);
+    expect(shown(r.doc)).toEqual([['1.2', 3], ['12', 3], ['6', 3]]);
+    expect(shown(readDxf(writeDxf(r.doc)).doc)).toEqual(shown(r.doc));
+  });
+  it('reads the vertical position of attributes from their own group', () => {
+    const r = readDxf(file('0\nATTRIB\n8\nA\n10\n0\n20\n0\n11\n5\n21\n5\n40\n1\n1\nX\n72\n1\n73\n7\n74\n2\n'));
+    expect(r.doc.entities[0]).toMatchObject({ ha: 1, va: 2, p: { x: 5, y: 5 } });
+  });
+  it('wraps MTEXT at its frame width', () => {
+    const r = readDxf(file('0\nMTEXT\n8\nA\n10\n0\n20\n0\n40\n2\n41\n30\n71\n1\n1\nKeep the emulsion side away from the light\\PEND\n'));
+    const t = r.doc.entities[0]!;
+    const lines = t.type === 'text' ? t.text.split('\n') : [];
+    expect(lines.length).toBeGreaterThan(3);
+    expect(lines.at(-1)).toBe('END');
+    expect(lines.join(' ')).toBe('Keep the emulsion side away from the light END');
+    expect(wrapText('電極の位置を確認する', 2, 8).split('\n').join('')).toBe('電極の位置を確認する');
+    expect(wrapText('電極の位置を確認する', 2, 8)).toContain('\n');
+    expect(wrapText('no frame width', 2, 0)).toBe('no frame width');
+  });
+  it('remembers plate parts', () => {
+    const marked: Doc = { ...doc, entities: shapes.map((e) => ({ ...e, plate: true })) };
+    const r = readDxf(writeDxf(marked)).doc.entities;
+    for (const t of ['line', 'polyline', 'text', 'hatch', 'dim']) expect(r.filter((e) => e.type === t).every((e) => e.plate)).toBe(true);
+    expect(readDxf(writeDxf(doc)).doc.entities.some((e) => e.plate)).toBe(false);
+  });
+});
+
+it('reads native DWG flags, attributes, frames and dimension factors', async () => {
+  const b = readFileSync('tests/fixtures/libredwg_sample_2018.dwg');
+  const lib = await loadLib();
+  const db = lib.convert(lib.dwg_read_data(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer, 0)!);
+  const closed = (flag: number): unknown => {
+    Object.assign(db.entities.find((e) => e.type === 'LWPOLYLINE')!, { flag });
+    const p = convertDwg(db).doc.entities.find((e) => e.type === 'polyline');
+    return p?.type === 'polyline' && p.closed;
+  };
+  expect([closed(512), closed(513), closed(1), closed(0)]).toEqual([true, true, false, false]);
+
+  const common = { layer: '0', isVisible: true };
+  const attrib = (handle: string, flags: number) => ({ ...common, handle, flags, text: { text: handle, startPoint: { x: 0, y: 0 }, textHeight: 1 } });
+  const style = db.tables.DIMSTYLE.entries[0]!;
+  style.DIMLFAC = 0.1;
+  db.entities = [
+    { ...common, type: 'INSERT', handle: 'i', name: 'NONE', insertionPoint: { x: 0, y: 0 }, attribs: [attrib('hidden', 1), attrib('shown', 0)] },
+    { ...common, type: 'MTEXT', handle: 'm', insertionPoint: { x: 0, y: 0 }, textHeight: 2, rectWidth: 20, text: 'one two three four five' },
+    { ...common, type: 'DIMENSION', handle: 'd', dimensionType: 32, styleName: style.name, definitionPoint: { x: 12, y: 3 }, subDefinitionPoint1: { x: 0, y: 0 }, subDefinitionPoint2: { x: 12, y: 0 } },
+  ] as unknown as typeof db.entities;
+  const [attribute, note, dimension] = convertDwg(db).doc.entities;
+  expect(attribute).toMatchObject({ type: 'text', text: 'shown' });
+  expect(note?.type === 'text' && note.text).toContain('\n');
+  expect(dimension?.type === 'dim' && dimText(dimension)).toBe('1.2');
+}, 30_000);
+
+it('reads dimension overrides from the extended data of LibreDWG', async () => {
+  const lib = await loadLib();
+  const dims: Entity[] = [0.1, 1].map((factor) => ({ type: 'dim', layer: 'NOTES', p1: { x: 0, y: 0 }, p2: { x: 12, y: 0 }, at: { x: 12, y: 3 }, angle: 0, h: 3, factor }));
+  // File type 1 is DXF: the library then returns the same structures as for a DWG.
+  const data = lib.dwg_read_data(new TextEncoder().encode(writeDxf({ ...newDoc(), entities: dims })).buffer as ArrayBuffer, 1)!;
+  const r = convertDwg(lib.convert(data)).doc.entities;
+  expect(r.map((e) => e.type === 'dim' && [dimText(e), e.h])).toEqual([['1.2', 3], ['12', 3]]);
+}, 30_000);
+
+describe('film fills', () => {
+  const sq = (a: number, b: number, more: Partial<Entity> = {}): Entity =>
+    ({ type: 'polyline', layer, closed: true, pts: [{ x: a, y: a }, { x: b, y: a }, { x: b, y: b }, { x: a, y: b }], ...more }) as Entity;
+  const hatch: Entity = { type: 'hatch', layer, solid: true, loops: [[{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }]] };
+  /** Number of separate fill operators in the page content. */
+  const fills = async (entities: Entity[]): Promise<number> => {
+    const bytes = await writePdf({ ...newDoc(), entities }, { pageW: 100, pageH: 100, margin: 5, scale: 1, mirror: false, negative: false, mono: false, artworkOnly: true, lineWidth: 0.1, titleBlock: null });
+    const raw = new TextDecoder('latin1').decode(bytes);
+    let n = 0;
+    for (const m of raw.matchAll(/FlateDecode[^]*?stream\r?\n/g)) {
+      const from = m.index + m[0].length;
+      try {
+        n += (inflateSync(bytes.subarray(from, raw.indexOf('endstream', from))).toString('latin1').match(/^f\*$/gm) ?? []).length;
+      } catch { /* not a page stream */ }
+    }
+    return n || (raw.match(/^f\*$/gm) ?? []).length;
+  };
+  it('paints a hatch apart from the outline around it', async () => {
+    expect(await fills([sq(0, 4), hatch])).toBe(2);
+  });
+  it('keeps a hole open that has a colour of its own', async () => {
+    expect(await fills([sq(0, 4), sq(1, 2, { color: 1 })])).toBe(1);
   });
 });

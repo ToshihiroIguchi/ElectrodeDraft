@@ -4,7 +4,7 @@ import { transform } from '../core/entity';
 import { TAU, norm, rad } from '../core/geom';
 import { nearestAci } from '../core/color';
 import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
-import { decodeText, plainMText } from './mtext';
+import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 type Tag = readonly [number, string];
 
@@ -126,11 +126,13 @@ class EntityReader {
     return out;
   }
 
-  private common(r: Rec): { layer: string; color?: number } {
+  private common(r: Rec): { layer: string; color?: number; plate?: boolean } {
     const rgb = r.opt(420);
     const aci = r.num(62, 256);
     const color = rgb !== undefined ? nearestAci(rgb) : aci > 0 && aci < 256 ? aci : undefined;
-    return { layer: decodeText(r.str(8)?.trim() || '0'), ...(color === undefined ? {} : { color }) };
+    const own = r.tags.findIndex((t) => t[0] === 1001 && t[1].trim() === 'ELECTRODEDRAFT');
+    const plate = own >= 0 && r.tags[own + 1]?.[1].trim() === 'PLATE';
+    return { layer: decodeText(r.str(8)?.trim() || '0'), ...(color === undefined ? {} : { color }), ...(plate ? { plate } : {}) };
   }
 
   private polyline(r: Rec, vertices: Rec[]): Entity | null {
@@ -184,7 +186,7 @@ class EntityReader {
       case 'ATTRIB': {
         if (r.type === 'ATTRIB' && r.num(70) & 1) return null;
         const ha = r.num(72);
-        const va = r.num(73);
+        const va = r.num(r.type === 'ATTRIB' ? 74 : 73);
         const aligned = (ha !== 0 || va !== 0) && ha !== 3 && ha !== 5 && r.has(11);
         return {
           type: 'text', ...common, p: aligned ? r.pt(11) : r.pt(10), h: r.num(40, 1), rot: rad(r.num(50)),
@@ -194,7 +196,8 @@ class EntityReader {
         };
       }
       case 'MTEXT': {
-        const text = plainMText([...r.tags.filter((t) => t[0] === 3), ...r.tags.filter((t) => t[0] === 1)].map((t) => t[1]).join(''));
+        const plain = plainMText([...r.tags.filter((t) => t[0] === 3), ...r.tags.filter((t) => t[0] === 1)].map((t) => t[1]).join(''));
+        const text = wrapText(plain, r.num(40, 1), r.num(41));
         const at = r.num(71, 1);
         const rot = r.has(11) ? Math.atan2(r.num(21), r.num(11)) : rad(r.num(50));
         return {
@@ -229,7 +232,8 @@ class EntityReader {
         const p2 = r.pt(14);
         const text = r.str(1) ? plainMText(r.str(1)!) : '';
         return {
-          type: 'dim', ...common, p1, p2, at: r.pt(10), h: this.textHeight(r),
+          type: 'dim', ...common, p1, p2, at: r.pt(10),
+          ...dimLook([dimOverride(r.tags), this.dimStyles.get((r.str(3) ?? 'Standard').trim().toUpperCase()), this.dimDefault]),
           angle: kind === 1 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : rad(r.num(50)),
           ...(text && text !== '<>' ? { text } : {}),
         };
@@ -239,23 +243,9 @@ class EntityReader {
         return null;
     }
   }
-  dimText = 2.5;
-  dimScale = 1;
-  /** Text height of a dimension: its own style override, else the drawing default. */
-  private textHeight(r: Rec): number {
-    let size = this.dimText;
-    let scale = this.dimScale;
-    const start = r.tags.findIndex((t) => t[0] === 1000 && t[1].trim() === 'DSTYLE');
-    // After the opening brace, pairs of group code (1070) and value follow.
-    for (let i = start + 2; start >= 0 && r.tags[i]?.[0] === 1070; i += 2) {
-      const value = Number(r.tags[i + 1]?.[1]);
-      if (!(value > 0)) continue;
-      const code = Number(r.tags[i]![1]);
-      if (code === 140) size = value;
-      else if (code === 40) scale = value;
-    }
-    return size * scale;
-  }
+  /** Dimension styles by upper-case name, and the defaults of the drawing. */
+  dimStyles = new Map<string, DimStyle>();
+  dimDefault: DimStyle = {};
 
   private hatch(r: Rec, common: { layer: string; color?: number }): Entity | null {
     const t = r.tags;
@@ -391,8 +381,10 @@ export function readDxf(text: string): ImportResult {
     );
   }
   const reader = new EntityReader();
-  reader.dimText = Number(header.get('$DIMTXT')) || 2.5;
-  reader.dimScale = Number(header.get('$DIMSCALE')) || 1;
+  const real = (v: string | undefined): number | undefined => (v === undefined ? undefined : Number(v) || undefined);
+  reader.dimDefault = { text: real(header.get('$DIMTXT')), scale: real(header.get('$DIMSCALE')) };
+  for (const r of records(sections.get('TABLES') ?? []))
+    if (r.type === 'DIMSTYLE' && r.has(2)) reader.dimStyles.set(r.str(2)!.trim().toUpperCase(), { text: r.opt(140), scale: r.opt(40), factor: r.opt(144) ?? 1 });
   const blocks: Block[] = [];
   const recs = records(sections.get('BLOCKS') ?? []);
   for (let i = 0; i < recs.length; i++) {

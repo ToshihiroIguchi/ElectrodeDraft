@@ -6,11 +6,20 @@ import { insideEvenOdd, segDist } from '../core/geom';
 /** Decimal places kept by the clipping library: 1 nm. */
 const PRECISION = 6;
 
-const toPaths = (entities: readonly Entity[]): PathsD =>
-  entities.filter(isClosedShape).flatMap((e) => flatten(e, FINE_TOL).map((l) => l.pts));
+const evenOdd = (entities: readonly Entity[]): PathsD =>
+  unionD(entities.flatMap((e) => flatten(e, FINE_TOL).map((l) => l.pts)), FillRule.EvenOdd, PRECISION);
 
-/** Printed region of a group of closed shapes under the even-odd rule. */
-export const region = (entities: readonly Entity[]): PathsD => unionD(toPaths(entities), FillRule.EvenOdd, PRECISION);
+/**
+ * Printed region of a group of closed shapes. Outlines combine under the even-odd rule. A hatch
+ * is a complete filled region and is added, so that it does not cancel an outline drawn around it.
+ */
+export function region(entities: readonly Entity[]): PathsD {
+  const shapes = entities.filter(isClosedShape);
+  const outlines = evenOdd(shapes.filter((e) => e.type !== 'hatch'));
+  const hatches = shapes.filter((e) => e.type === 'hatch');
+  if (!hatches.length) return outlines;
+  return unionD([...outlines, ...hatches.flatMap((e) => evenOdd([e]))], FillRule.NonZero, PRECISION);
+}
 
 const strip = (path: readonly Pt[]): Pt[] => path.map((p) => ({ x: p.x, y: p.y }));
 

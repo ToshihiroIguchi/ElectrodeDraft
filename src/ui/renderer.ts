@@ -152,7 +152,7 @@ export class SceneRenderer {
     const visible = transformBox(inv, { x0: 0, y0: 0, x1: this.view.w, y1: this.view.h });
     const k = Math.sqrt(Math.abs(det(m)));
     const tol = 0.2 / k;
-    const fills = new Map<string, Path2D>();
+    const fills = new Map<string, { color: string; path: Path2D }>();
     const clusters = clustersOf(this.doc, entities);
     for (const e of entities) {
       const name = effectiveLayer(e, parent);
@@ -188,13 +188,14 @@ export class SceneRenderer {
       const solid = e.type === 'hatch' && e.solid;
       if ((layer?.fill && isClosedShape(e)) || solid) {
         // Touching shapes of a filled layer share one path: overlaps follow the even-odd rule.
-        const key = `${color}#${layer?.fill ? (clusters.get(e) ?? 0) : `h${fills.size}`}`;
+        // A hatch is a region of its own. Film and area report use the same rules.
+        const key = e.type === 'hatch' ? `hatch ${fills.size}` : `${clusters.get(e) ?? 0} ${name}`;
         let fill = fills.get(key);
-        if (!fill) fills.set(key, (fill = new Path2D()));
-        this.trace(fill, loops, m);
+        if (!fill) fills.set(key, (fill = { color, path: new Path2D() }));
+        this.trace(fill.path, loops, m);
       }
     }
-    for (const [key, path] of fills) this.fill(path, key.replace(/(^#[^#]*)#.*$/, '$1'));
+    for (const { path, color } of fills.values()) this.fill(path, color);
   }
   private fill(path: Path2D, color: string): void {
     this.ctx.globalAlpha = this.style.fillAlpha;

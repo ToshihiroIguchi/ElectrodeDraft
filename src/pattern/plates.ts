@@ -83,6 +83,8 @@ export function screenPlate(p: ScreenParams): Entity[] {
   need(p.mesh > 0 && p.wire > 0, 'Mesh count and wire diameter must be greater than zero.');
   const o = meshOpening(p.mesh, p.wire);
   need(o.opening > 0, 'The wire is thicker than the mesh pitch.');
+  const reach = p.markOffset + p.markSize / 2;
+  need(!(p.markSize > 0) || (p.printW / 2 + reach <= iw / 2 && p.printH / 2 + reach <= ih / 2), 'The alignment marks do not fit inside the frame opening.');
   const hText = Math.max(2, Math.min(p.frameW, p.frameH) / 80);
   return [
     rectangle('FRAME', { x: 0, y: 0 }, p.frameW, p.frameH),

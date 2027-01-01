@@ -1,7 +1,7 @@
 import type { PathsD } from 'clipper2-ts';
-import { EndType, FillRule, JoinType, inflatePathsD, unionD } from 'clipper2-ts';
+import { EndType, FillRule, JoinType, areaPathsD, inflatePathsD, unionD } from 'clipper2-ts';
 import type { Entity, Pt } from '../core/types';
-import { apply, boxOf, invert, rotation } from '../core/geom';
+import { apply, boxOf, insideEvenOdd, invert, rotation } from '../core/geom';
 import { area, clipTo } from './polygon';
 
 export type CellShape = 'square' | 'hex' | 'stripe';
@@ -23,7 +23,10 @@ export interface CellParams {
 export const MAX_CELLS = 40_000;
 
 export interface CellResult {
+  /** Cell outlines, and with the opposite direction the holes inside them. */
   cells: PathsD;
+  /** Number of cells without the holes. */
+  count: number;
   /** Cell area divided by pattern area. */
   openRatio: number;
 }
@@ -74,9 +77,13 @@ export function gravureCells(pattern: PathsD, p: CellParams): CellResult {
       raw.push(shape.map((q) => apply(m, { x: q.x + ox, y: q.y + oy })));
     }
   const full = p.shape === 'stripe' ? open * open : area([shape]);
-  const cells = clipTo(raw, unionD(inner, FillRule.NonZero, 6)).filter((c) => area([c]) >= full * p.minShare && area([c]) > 1e-9);
+  const clipped = clipTo(raw, unionD(inner, FillRule.NonZero, 6)).map((path) => ({ path, size: areaPathsD([path]) }));
+  const kept = clipped.filter((c) => c.size > 1e-9 && c.size >= full * p.minShare).map((c) => c.path);
+  // A hole of the pattern inside one cell stays, however small it is.
+  const holes = clipped.filter((c) => c.size < 0 && kept.some((k) => c.path.some((q) => insideEvenOdd(q, k)))).map((c) => c.path);
+  const cells = [...kept, ...holes];
   const total = area(pattern);
-  return { cells, openRatio: total ? area(cells) / total : 0 };
+  return { cells, count: kept.length, openRatio: total ? area(cells) / total : 0 };
 }
 
 const rect = (hx: number, hy: number): Pt[] => [

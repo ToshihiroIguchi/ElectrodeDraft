@@ -66,6 +66,7 @@ function propsOf(store: Store, e: Entity): Prop[] {
       return [
         { label: 'Text (empty = measured)', value: e.text ?? '', text: true, set: (_, raw) => { const { text: _old, ...rest } = e; return raw ? { ...rest, text: raw } : rest; } },
         mm('Text height', e.h, (v) => ({ ...e, h: positive(v) })),
+        { label: 'Value factor', value: f(e.factor ?? 1), set: (v) => ({ ...e, factor: positive(v) }) },
       ];
     case 'insert': {
       const c = blockBounds(store.doc.blocks, e.block);
