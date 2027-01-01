@@ -3,6 +3,7 @@ import type { Doc, Entity } from './core/types';
 import { adopt, blockUses, explode, newDoc, spaceEntities } from './core/doc';
 import { fmt } from './core/geom';
 import { Store } from './ui/store';
+import { Session } from './ui/session';
 import { CanvasView } from './ui/canvas';
 import { TOOLS, pasteTool } from './ui/tools';
 import { el, message, openForm, openTable } from './ui/dialog';
@@ -303,14 +304,36 @@ $('space-done').onclick = () => {
   store.enter(null);
   canvas.zoomExtents();
 };
-window.addEventListener('pagehide', () => store.flush());
-window.addEventListener('beforeunload', (e) => {
-  store.flush();
-  // The drawing is too large to be restored from browser storage.
-  if (!store.saved) e.preventDefault();
+// ---- browser storage ---------------------------------------------------------------
+const SESSION_TEXT = {
+  ok: '',
+  failed: 'The browser cannot store this drawing. Save it as DXF to keep your work.',
+  conflict: 'Another tab has saved a different drawing. This tab is no longer saved automatically.',
+  unreadable: 'The saved drawing could not be loaded. It is kept, and this tab is not saved automatically.',
+};
+const session = new Session(store, () => {
+  const { state } = session;
+  $('session').hidden = state === 'ok';
+  $('session-text').textContent = SESSION_TEXT[state];
+  $('session-load').hidden = state !== 'conflict';
+  $('session-keep').hidden = state !== 'conflict' && state !== 'unreadable';
+  $('session-dxf').hidden = state !== 'failed';
 });
-if (store.restore()) status('Restored the last session.');
+// Reloading asks first if this tab holds a drawing that is not saved.
+$('session-load').onclick = () => location.reload();
+$('session-keep').onclick = () => void session.save(true);
+$('session-dxf').onclick = guard(() => saveDxf(store, 'R2000'));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) void session.save();
+});
+window.addEventListener('pagehide', () => void session.save());
+window.addEventListener('beforeunload', (e) => {
+  if (!session.unsaved) return;
+  void session.save();
+  e.preventDefault();
+});
 render();
-canvas.zoomExtents();
 // Handle for automated checks and the developer console.
-Object.assign(window, { electrodeDraft: { store, canvas } });
+Object.assign(window, { electrodeDraft: { store, canvas, session } });
+if (await session.restore()) status('Restored the last session.');
+canvas.zoomExtents();
