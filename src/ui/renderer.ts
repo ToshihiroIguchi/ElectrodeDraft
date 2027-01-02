@@ -6,6 +6,9 @@ import {
 import { aciHex } from '../core/color';
 import { IDENTITY, apply, boxesTouch, det, invert, isEmpty, mul, rotation, transformBox, translation, type Mat } from '../core/geom';
 
+/** Pixels per millimetre. The lower limit still fits site plans with coordinates of many kilometres. */
+const clampZoom = (z: number): number => Math.max(1e-9, Math.min(1e6, z));
+
 /** World to screen mapping: world is Y-up millimetres, screen is Y-down CSS pixels. */
 export class View {
   x = 0;
@@ -29,7 +32,7 @@ export class View {
   }
   zoomAt(p: Pt, factor: number): void {
     const before = this.toWorld(p);
-    this.zoom = Math.max(1e-3, Math.min(1e6, this.zoom * factor));
+    this.zoom = clampZoom(this.zoom * factor);
     const after = this.toWorld(p);
     this.x += before.x - after.x;
     this.y += before.y - after.y;
@@ -44,7 +47,7 @@ export class View {
     const h = Math.max(b.y1 - b.y0, 1e-3);
     this.x = (b.x0 + b.x1) / 2;
     this.y = (b.y0 + b.y1) / 2;
-    this.zoom = Math.max(1e-3, Math.min(1e6, 0.9 * Math.min(this.w / w, this.h / h)));
+    this.zoom = clampZoom(0.9 * Math.min(this.w / w, this.h / h));
   }
 }
 

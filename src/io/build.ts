@@ -248,5 +248,9 @@ export const hiddenNote = (n: number): string => `${n} hidden object(s) were lef
 export const wideNote = (n: number): string =>
   `Warning: ${n} polyline(s) with a line width were imported as zero-width centre lines. Check the printed shape.`;
 
+/** Only solid hatches are filled, so the missing pattern must be named. */
+export const patternNote = (n: number): string =>
+  `${n} pattern hatch(es) were imported as outlines without their pattern lines.`;
+
 export const arrayCount = (n: number | undefined): number => Math.max(1, Math.min(MAX_COUNT, Math.floor(n || 1)));
 export const scaleOr1 = (n: number | undefined): number => (n ? n : 1);

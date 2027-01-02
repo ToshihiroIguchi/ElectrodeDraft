@@ -23,7 +23,9 @@ export const applyVec = (m: Mat, p: Pt): Pt => ({ x: m[0] * p.x + m[2] * p.y, y:
 export const det = (m: Mat): number => m[0] * m[3] - m[1] * m[2];
 export function invert(m: Mat): Mat | null {
   const d = det(m);
-  if (!Number.isFinite(d) || Math.abs(d) < 1e-18) return null;
+  // Relative to the axes, so that a tiny scale alone does not count as singular.
+  const size = Math.hypot(m[0], m[1]) * Math.hypot(m[2], m[3]);
+  if (!Number.isFinite(d) || !(Math.abs(d) > 1e-12 * size)) return null;
   return [
     m[3] / d,
     -m[1] / d,
