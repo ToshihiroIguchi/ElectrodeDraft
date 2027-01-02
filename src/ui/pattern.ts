@@ -4,8 +4,7 @@ import { blockUses, countInstances, defineBlock, ensureLayers, makeInsert, touch
 import { boxesTouch, fmt, isEmpty, rad, scaling } from '../core/geom';
 import { keep } from '../core/text';
 import { makeElectrode, type ElectrodeParams } from '../pattern/electrode';
-import { arraySize, fitCounts, stepRepeat, type StepParams } from '../pattern/step';
-import { gravurePlate, meshOpening, screenPlate, seamlessPitch, type GravureParams, type ScreenParams } from '../pattern/plates';
+import { arraySize, fitCounts, seamlessPitch, stepRepeat, type StepParams } from '../pattern/step';
 import { offsetShapes, printedArea, region, subtract, toEntities, unite, type Corner } from '../pattern/polygon';
 import { filterDoc } from '../io/pdf';
 import { cellSource, gravureCells, type CellShape } from '../pattern/cells';
@@ -199,77 +198,6 @@ export function cylinderDialog(store: Store, canvas: CanvasView): void {
   });
 }
 
-/** Plate outlines belong in model space and are replaced as a whole when generated again. */
-function addPlate(store: Store, canvas: CanvasView, entities: Entity[]): void {
-  canvas.cancel();
-  if (store.space !== null) store.enter(null);
-  const doc = { ...store.doc, entities: store.doc.entities.filter((e) => !e.plate) };
-  store.add(entities.map((e) => ({ ...e, plate: true })), false, doc);
-  canvas.zoomExtents();
-}
-const plateNote = (store: Store): string => (store.doc.entities.some((e) => e.plate) ? '\nThe existing plate drawing will be replaced.' : '');
-const markFields: Field[] = [
-  { key: 'markSize', label: 'Mark size (0 = none)', type: 'number', value: 3, unit: 'mm' },
-  { key: 'markLine', label: 'Mark line width', type: 'number', value: 0.2, unit: 'mm' },
-  { key: 'markOffset', label: 'Mark distance', type: 'number', value: 5, unit: 'mm', hint: 'From the print area edge to the mark centre.' },
-];
-const spec = <T>(v: Values): T => v as unknown as T;
-
-export function screenDialog(store: Store, canvas: CanvasView): void {
-  openForm({
-    title: 'Screen Plate',
-    intro: 'Adds frame, print area, alignment marks and a specification list, centred on the origin.',
-    submit: 'Add plate',
-    remember: true,
-    fields: [
-      { key: 'title', label: 'Plate name', type: 'text', value: 'SCREEN-001' },
-      { key: 'frameW', label: 'Frame width', type: 'number', value: 320, unit: 'mm' },
-      { key: 'frameH', label: 'Frame height', type: 'number', value: 320, unit: 'mm' },
-      { key: 'barWidth', label: 'Frame bar width', type: 'number', value: 25, unit: 'mm' },
-      { key: 'printW', label: 'Print area width', type: 'number', value: 150, unit: 'mm' },
-      { key: 'printH', label: 'Print area height', type: 'number', value: 150, unit: 'mm' },
-      { key: 'mesh', label: 'Mesh count', type: 'number', value: 400, unit: '/inch' },
-      { key: 'wire', label: 'Wire diameter', type: 'number', value: 18, unit: 'µm' },
-      { key: 'emulsion', label: 'Emulsion thickness', type: 'number', value: 5, unit: 'µm' },
-      { key: 'biasAngle', label: 'Bias angle', type: 'number', value: 22.5, unit: 'deg' },
-      { key: 'tension', label: 'Tension', type: 'text', value: '' },
-      ...markFields,
-    ],
-    summary: (v) => {
-      screenPlate(spec<ScreenParams>(v));
-      const o = meshOpening(num(v, 'mesh'), num(v, 'wire'));
-      return `Mesh opening ${fmt(o.opening, 1)} µm, open area ${fmt(o.ratio * 100, 1)} %.${plateNote(store)}`;
-    },
-    onSubmit: (v) => addPlate(store, canvas, screenPlate(spec<ScreenParams>(v))),
-  });
-}
-
-export function gravureDialog(store: Store, canvas: CanvasView): void {
-  openForm({
-    title: 'Gravure Plate',
-    intro: 'Adds the developed cylinder surface with marks and a specification list. X is the cylinder axis, Y the circumference.',
-    submit: 'Add plate',
-    remember: true,
-    fields: [
-      { key: 'title', label: 'Plate name', type: 'text', value: 'GRAVURE-001' },
-      { key: 'circumference', label: 'Circumference', type: 'number', value: 400, unit: 'mm' },
-      { key: 'faceWidth', label: 'Face width', type: 'number', value: 300, unit: 'mm' },
-      { key: 'printWidth', label: 'Print width', type: 'number', value: 200, unit: 'mm' },
-      { key: 'cellDepth', label: 'Cell depth', type: 'number', value: 20, unit: 'µm' },
-      { key: 'cellPitch', label: 'Cell pitch', type: 'number', value: 100, unit: 'µm' },
-      { key: 'wall', label: 'Wall width', type: 'number', value: 15, unit: 'µm' },
-      { key: 'method', label: 'Engraving method', type: 'text', value: 'LASER / ETCHING' },
-      { key: 'plating', label: 'Plating', type: 'text', value: 'Cu + Cr' },
-      ...markFields,
-    ],
-    summary: (v) => {
-      gravurePlate(spec<GravureParams>(v));
-      return `Cylinder diameter ${fmt(num(v, 'circumference') / Math.PI, 4)} mm.${plateNote(store)}`;
-    },
-    onSubmit: (v) => addPlate(store, canvas, gravurePlate(spec<GravureParams>(v))),
-  });
-}
-
 interface ShapeTarget {
   entities: Entity[];
   label: string;
@@ -313,10 +241,8 @@ const byLayer = (entities: Entity[]): Map<string, Entity[]> => Map.groupBy(entit
 export function biasDialog(store: Store): void {
   const t = shapeTarget(store);
   const run = (v: Values): Entity[] =>
-    [...byLayer(t.entities)].flatMap(([layer, list]) => {
-      const out: Entity[] = toEntities(offsetShapes(list, num(v, 'delta') / 1000, v['corner'] as Corner), layer, list[0]!.color);
-      return list.every((e) => e.plate) ? out.map((e) => ({ ...e, plate: true })) : out;
-    });
+    [...byLayer(t.entities)].flatMap(([layer, list]) =>
+      toEntities(offsetShapes(list, num(v, 'delta') / 1000, v['corner'] as Corner), layer, list[0]!.color));
   openForm({
     title: 'Line Width Bias',
     intro: `Grows or shrinks outlines to compensate for paste spread or plate making. ${t.label}`,

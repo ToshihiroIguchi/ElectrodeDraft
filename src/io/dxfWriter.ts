@@ -239,18 +239,12 @@ class Writer {
     if (!this.r12) for (const s of subs) this.g(100, s);
   }
 
-  /** Remember plate parts, so that they can be replaced after the file is opened again. */
-  private tail(e: Entity): void {
-    if (e.plate) this.g(1001, 'ELECTRODEDRAFT', 1000, 'PLATE');
-  }
-
   private entity(e: Entity, owner: string): void {
     switch (e.type) {
       case 'line':
         this.begin('LINE', e, owner, 'AcDbLine');
         this.pt(10, e.p1);
         this.pt(11, e.p2);
-        this.tail(e);
         break;
       case 'point':
         this.begin('POINT', e, owner, 'AcDbPoint');
@@ -329,7 +323,6 @@ class Writer {
         this.g(1001, 'ACAD', 1000, 'DSTYLE', 1002, '{', 1070, 140, 1040, e.h, 1070, 41, 1040, e.h);
         if (e.factor !== undefined && e.factor !== 1) this.g(1070, 144, 1040, e.factor);
         this.g(1002, '}');
-        this.tail(e);
         break;
       }
     }
@@ -344,14 +337,12 @@ class Writer {
         this.pt(10, p, false);
         if (p.b) this.g(42, p.b);
       }
-      this.tail(e);
       return;
     }
     this.begin('POLYLINE', e, owner);
     this.g(66, 1);
     this.pt(10, { x: 0, y: 0 });
     this.g(70, closed ? 1 : 0);
-    this.tail(e);
     const layer = escapeText(this.layerNames.get(e.layer) ?? '0');
     for (const p of pts) {
       this.g(0, 'VERTEX', 8, layer);
@@ -377,7 +368,6 @@ class Writer {
     this.g(75, 0, 76, 1);
     if (!e.solid) this.g(52, 0, 41, 1, 77, 0, 78, 1, 53, 45, 43, 0, 44, 0, 45, -2.245, 46, 2.245, 79, 0);
     this.g(98, 0);
-    this.tail(e);
   }
 
   private text(e: TextEntity, owner: string): void {
@@ -391,7 +381,6 @@ class Writer {
       const chunks = body.match(/[\s\S]{1,250}/g) ?? [''];
       chunks.forEach((c, i) => this.g(i === chunks.length - 1 ? 1 : 3, c));
       this.g(7, 'Standard', 50, deg(e.rot));
-      this.tail(e);
       return;
     }
     const total = (lines.length - 1) * LINE_SPACING * e.h;
@@ -405,7 +394,6 @@ class Writer {
       if (e.ha || e.va) this.pt(11, p);
       if (!this.r12) this.g(100, 'AcDbText');
       this.g(73, e.va);
-      this.tail(e);
     });
   }
 }

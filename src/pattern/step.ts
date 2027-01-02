@@ -117,3 +117,11 @@ export function fitCounts(
   if (cols < 1 || rows < 1) throw new Error('The pattern does not fit into the area.');
   return { cols, rows };
 }
+
+/** Pitch that closes the pattern on the cylinder without a seam. */
+export function seamlessPitch(circumference: number, repeats: number, staggered: boolean): number {
+  if (!(circumference > 0)) throw new Error('Circumference must be greater than zero.');
+  if (!(Number.isInteger(repeats) && repeats > 0)) throw new Error('Repeats around must be a positive whole number.');
+  if (staggered && repeats % 2 !== 0) throw new Error('Alternating rows need an even number of repeats to close at the seam.');
+  return circumference / repeats;
+}

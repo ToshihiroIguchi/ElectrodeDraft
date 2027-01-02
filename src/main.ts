@@ -139,8 +139,6 @@ const COMMANDS: Record<string, Command> = {
   electrode: { label: 'Electrode', alias: 'EL', run: () => pattern.electrodeDialog(store, canvas) },
   step: { label: 'Step & Repeat', alias: 'AR', run: () => pattern.stepDialog(store, canvas) },
   cylinder: { label: 'Cylinder Layout', alias: 'CYL', run: () => pattern.cylinderDialog(store, canvas) },
-  screen: { label: 'Screen Plate', alias: 'SCREEN', run: () => pattern.screenDialog(store, canvas) },
-  gravure: { label: 'Gravure Plate', alias: 'GRAVURE', run: () => pattern.gravureDialog(store, canvas) },
   cells: { label: 'Gravure Cells', alias: 'CELLS', run: () => pattern.cellsDialog(store) },
   bias: { label: 'Line Width Bias', alias: 'O', run: () => pattern.biasDialog(store) },
   compensate: { label: 'Compensation', alias: 'COMP', run: () => pattern.compensateDialog(store) },
@@ -179,7 +177,7 @@ function bar(host: HTMLElement, names: string[], icons: boolean): void {
   }
 }
 bar($('files'), ['new', 'open', 'import', '|', 'save', 'saveR12', 'pdf', '|', 'undo', 'redo', 'zoom', '|', 'about'], false);
-bar($('pattern'), ['electrode', 'step', 'cylinder', '|', 'screen', 'gravure', '|', 'cells', 'bias', 'compensate', '|', 'shift', 'report'], false);
+bar($('pattern'), ['electrode', 'step', 'cylinder', '|', 'cells', 'bias', 'compensate', '|', 'shift', 'report'], false);
 bar($('tools'), ['line', 'polyline', 'rect', 'circle', 'arc', 'text', 'dim', 'measure', '|', 'move', 'copy', 'rotate', 'scale', 'mirror', 'delete', '|', 'block', 'explode', 'unite', 'subtract'], true);
 
 // ---- status bar and command line ---------------------------------------------

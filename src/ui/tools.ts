@@ -1,9 +1,8 @@
-import type { Entity, Pt } from '../core/types';
+import type { Entity, PolylineEntity, Pt } from '../core/types';
 import { extents, transform } from '../core/entity';
 import { deg, dist, fmt, mid, mirroring, norm, rad, rotation, scaling, sub, translation, type Mat } from '../core/geom';
 import { transformAll } from '../core/doc';
 import { keep } from '../core/text';
-import { rectangle } from '../pattern/plates';
 import type { Store } from './store';
 import { openForm } from './dialog';
 
@@ -26,6 +25,17 @@ export interface ToolContext {
   store: Store;
   status: (text: string) => void;
 }
+const rectangle = (layer: string, c: Pt, w: number, h: number): PolylineEntity => ({
+  type: 'polyline',
+  layer,
+  closed: true,
+  pts: [
+    { x: c.x - w / 2, y: c.y - h / 2 },
+    { x: c.x + w / 2, y: c.y - h / 2 },
+    { x: c.x + w / 2, y: c.y + h / 2 },
+    { x: c.x - w / 2, y: c.y + h / 2 },
+  ],
+});
 const isPt = (r: Reply): r is Pt => r !== null && typeof r === 'object';
 
 function* point(prompt: string, base?: Pt, preview?: (p: Pt) => Entity[]): Generator<Request, Pt | null, Reply> {
@@ -44,8 +54,7 @@ const ghost = (list: readonly Entity[], m: Mat): Entity[] =>
 
 function applyTo(c: ToolContext, list: readonly Entity[], m: Mat, keep: boolean): void {
   const moved = transformAll(list, m);
-  // Copies belong to the user, so generating the plate again must not remove them.
-  if (keep) c.store.add(moved.map(({ plate: _plate, ...e }) => e as Entity));
+  if (keep) c.store.add(moved);
   else c.store.replace(new Map(list.map((e, i) => [e, [moved[i]!]])));
 }
 
