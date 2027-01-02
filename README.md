@@ -78,7 +78,9 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 
 ## Conventions
 
-- All lengths are in millimetres. Files in other units are converted on import.
+- All lengths are in millimetres. Files in other units are converted on import. Unless the file states
+  millimetres, a dialog shows the resulting size and lets you choose the unit, because some programs
+  write a wrong one.
 - Closed shapes on a layer with **Fill** represent printed area. Overlapping shapes on the same
   layer follow the even-odd rule, so an overlap appears as a hole. Use **Unite** to merge them.
   A solid hatch is always filled, also when an outline is drawn around it.
@@ -93,6 +95,8 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 - On import, splines become polylines, line types are kept per layer only, and polylines with a
   width become centre lines. Pattern hatches become outlines without their pattern lines, and meshes
   are skipped. The import notes list all of these.
+- Flat regions become closed outlines. Regions that are tilted or have spline edges are skipped, and the
+  import notes name them.
 - Paper space layouts and external references are not imported, and the import notes name them. If
   model space is empty, the current layout is imported instead.
 - Splines stored with fit points only are interpolated, so they can differ slightly from the source

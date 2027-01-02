@@ -8,7 +8,7 @@ import { CanvasView } from './ui/canvas';
 import { TOOLS, pasteTool } from './ui/tools';
 import { el, message, openForm, openTable } from './ui/dialog';
 import { renderBlocks, renderLayers, renderProperties } from './ui/panels';
-import { importBlock, pdfDialog, readFile, saveDxf, stem } from './ui/files';
+import { confirmUnit, importBlock, pdfDialog, readFile, saveDxf, stem } from './ui/files';
 import * as pattern from './ui/pattern';
 import { ICONS } from './ui/icons';
 
@@ -38,15 +38,18 @@ const guard = (fn: () => void | Promise<void>) => (): void => {
 // ---- files -----------------------------------------------------------------
 async function open(file: File, asBlock: boolean): Promise<void> {
   status(`Reading ${file.name} ...`);
-  const { doc, notes } = await readFile(file);
-  if (asBlock) importBlock(store, canvas, doc, stem(file.name));
-  else {
-    canvas.cancel();
-    store.load(doc, stem(file.name));
-    canvas.zoomExtents();
-  }
-  status(`${file.name} loaded.`);
-  if (notes.length) openTable(`Import Notes: ${file.name}`, ['Note'], notes.map((n) => [n]));
+  const result = await readFile(file);
+  status('');
+  confirmUnit(result, file.name, ({ doc, notes }) => {
+    if (asBlock) importBlock(store, canvas, doc, stem(file.name));
+    else {
+      canvas.cancel();
+      store.load(doc, stem(file.name));
+      canvas.zoomExtents();
+    }
+    status(`${file.name} loaded.`);
+    if (notes.length) openTable(`Import Notes: ${file.name}`, ['Note'], notes.map((n) => [n]));
+  });
 }
 function choose(asBlock: boolean): void {
   const input = el('input', { type: 'file', accept: '.dxf,.dwg' });

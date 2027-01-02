@@ -8,7 +8,8 @@ import { apply, invert, type Mat } from '../src/core/geom';
 import { decodeDxf, readDxf } from '../src/io/dxfReader';
 import { writeDxf } from '../src/io/dxfWriter';
 import { convertDwg, readDwg } from '../src/io/dwg';
-import { fitSplinePoints, unitScale } from '../src/io/build';
+import { regionOutlines } from '../src/io/acis';
+import { fitSplinePoints, isDwg, unitScale } from '../src/io/build';
 import { readFile } from '../src/ui/files';
 import { View, clustersOf } from '../src/ui/renderer';
 import { plainMText, wrapText } from '../src/io/mtext';
@@ -510,6 +511,30 @@ describe('opening files', () => {
     for (const flat of [[0, 0, 0, 0, 1, 1], [1, 0, 0, 0, 0, 0], [1, 2, 2, 4, 0, 0], [NaN, 0, 0, 1, 0, 0]] as Mat[]) expect(invert(flat)).toBeNull();
   });
 
+  it('reads a file again with another unit', () => {
+    // Made in millimetres, although the header says inches.
+    const inches = '0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n1\n0\nENDSEC\n';
+    const r = readDxf(file('0\nLINE\n8\nA\n10\n0\n20\n0\n11\n30\n21\n0\n', inches));
+    expect(r.unit).toBe(25.4);
+    expect(extents(r.doc).x1).toBeCloseTo(762, 9);
+    const mm = r.withUnit(1);
+    expect(extents(mm.doc).x1).toBe(30);
+    expect(mm.notes.join(' ')).toMatch(/chosen unit/);
+    expect(mm.notes.join(' ')).not.toMatch(/Converted/);
+    expect(extents(mm.withUnit(25.4).doc).x1).toBeCloseTo(762, 9);
+    expect(readDxf(file(line)).unit).toBeUndefined();
+  });
+
+  it('recognises DWG files of all versions', () => {
+    for (const v of ['AC1032', 'AC1009', 'AC1.40', 'AC2.10']) expect(isDwg(text(v))).toBe(true);
+    for (const v of ['', 'AC', 'ACME', '0\nSECTION']) expect(isDwg(text(v))).toBe(false);
+  });
+
+  it('reads a negative radius as its size', () => {
+    const shape = (type: string): string => `0\n${type}\n8\nA\n10\n1\n20\n0\n40\n-2\n50\n0\n51\n90\n`;
+    expect(readDxf(file(shape('CIRCLE') + shape('ARC'))).doc.entities).toMatchObject([{ type: 'circle', r: 2 }, { type: 'arc', r: 2 }]);
+  });
+
   it('accepts UTF-16, blank lines at the start and DXF named .dwg', async () => {
     const utf16 = (little: boolean): Uint8Array => {
       const s = '\ufeff' + file(line);
@@ -522,4 +547,141 @@ describe('opening files', () => {
     await expect(readFile(new File(['%PDF-1.4\n'], 'a.dwg'))).rejects.toThrow(/not a DWG/);
     await expect(readFile(new File([], 'a.dwg'))).rejects.toThrow(/not a DWG/);
   });
+});
+
+describe('regions', () => {
+  type Field = number | boolean | string;
+  const ref = (n: number): string => `$${n}`;
+  /** A half disc of radius 2 with a hole, turned by 90 degrees and moved to (10, 20). */
+  const model = (version: number, normal = 1): [string, Field[]][] => {
+    const head: Field[] = version >= 700 ? [ref(-1), -1, ref(-1)] : [ref(-1)];
+    const edge = (from: number, to: number, a: number, b: number, curve: number): Field[] =>
+      version >= 500 ? [...head, ref(from), a, ref(to), b, ref(-1), ref(curve), false] : [...head, ref(from), ref(to), ref(-1), ref(curve), false];
+    return [
+      ['body', [...head, ref(2), ref(-1), ref(1)]],
+      ['transform', [...head.slice(0, 2), 0, 1, 0, -1, 0, 0, 0, 0, 1, 10, 20, 0, 1, true, false, false]],
+      ['lump', [...head, ref(-1), ref(3), ref(0)]],
+      ['shell', [...head, ref(-1), ref(-1), ref(4), ref(-1), ref(2)]],
+      ['face', [...head, ref(-1), ref(6), ref(3), ref(-1), ref(5), false, true, false]],
+      ['plane-surface', [...head, 0, 0, 0, 0, normal ? 0 : 1, normal, 1, 0, 0, false]],
+      ['loop', [...head, ref(7), ref(8), ref(4)]],
+      ['loop', [...head, ref(-1), ref(10), ref(4)]],
+      // The straight edge runs against its loop.
+      ['coedge', [...head, ref(9), ref(9), ref(-1), ref(11), false, ref(6), ref(-1)]],
+      ['coedge', [...head, ref(8), ref(8), ref(-1), ref(12), true, ref(6), ref(-1)]],
+      ['coedge', [...head, ref(10), ref(10), ref(-1), ref(13), false, ref(7), ref(-1)]],
+      ['edge', edge(14, 15, 0, Math.PI, 17)],
+      ['edge', edge(14, 15, 0, 4, 18)],
+      ['edge', edge(16, 16, 0, 2 * Math.PI, 19)],
+      ['vertex', [...head, ref(11), ref(20)]],
+      ['vertex', [...head, ref(11), ref(21)]],
+      ['vertex', [...head, ref(13), ref(22)]],
+      ['ellipse-curve', [...head, 0, 0, 0, 0, 0, 1, 2, 0, 0, 1, false, false]],
+      ['straight-curve', [...head, 2, 0, 0, -1, 0, 0, false, false]],
+      ['ellipse-curve', [...head, 0, 1, 0, 0, 0, -1, 0.5, 0, 0, 1, false, false]],
+      ['point', [...head, 2, 0, 0]],
+      ['point', [...head, -2, 0, 0]],
+      ['point', [...head, 0.5, 1, 0]],
+    ];
+  };
+  const word = (v: Field, version: number): Field => (typeof v !== 'boolean' ? v : version < 200 ? Number(v) : v ? 'reversed' : 'forward');
+  const sat = (version: number, normal = 1): string =>
+    [
+      `${version} 23 1 0`,
+      ...(version >= 200 ? ['4 Test 4 Test 4 Date', '1 1e-06 1e-10'] : []),
+      ...model(version, normal).map(([type, f]) => `${type} ${f.map((v) => word(v, version)).join(' ')} #`),
+    ].join('\n');
+  const sab = (wide = false): Uint8Array => {
+    const out: number[] = [];
+    const put = (size: number, set: (v: DataView) => void): void => {
+      const b = new DataView(new ArrayBuffer(size));
+      set(b);
+      out.push(...new Uint8Array(b.buffer));
+    };
+    const int = (n: number): void => put(wide ? 8 : 4, (b) => (wide ? b.setBigInt64(0, BigInt(n), true) : b.setInt32(0, n, true)));
+    const real = (n: number): void => put(8, (b) => b.setFloat64(0, n, true));
+    const str = (s: string): number[] => [s.length, ...new TextEncoder().encode(s)];
+    out.push(...new TextEncoder().encode(wide ? 'ASM BinaryFile8' : 'ACIS BinaryFile'));
+    [21800, 0, 1, 0].forEach(int);
+    for (const t of ['Test', 'Test', 'Date']) out.push(7, ...str(t));
+    for (const n of [1, 1e-6, 1e-10]) {
+      out.push(6);
+      real(n);
+    }
+    for (const [type, fields] of model(21800)) {
+      const parts = type.split('-');
+      parts.forEach((p, i) => out.push(i < parts.length - 1 ? 14 : 13, ...str(p)));
+      fields.forEach((f, i) => {
+        if (typeof f === 'boolean') out.push(f ? 10 : 11);
+        else if (typeof f === 'string') {
+          out.push(12);
+          int(Number(f.slice(1)));
+        } else if (i === 1) {
+          out.push(4);
+          int(f);
+        } else {
+          out.push(6);
+          real(f);
+        }
+      });
+      out.push(17);
+    }
+    return Uint8Array.from(out);
+  };
+  const verify = (e: Entity[] | null): void => {
+    expect(e).toHaveLength(2);
+    const want = [[8, 18, 10, 22], [8.5, 19.5, 9.5, 20.5]];
+    e!.forEach((x, i) => {
+      const b = bounds({}, x);
+      // Bounds follow arcs within a small tolerance; the vertices below are exact.
+      [b.x0, b.y0, b.x1, b.y1].forEach((v, k) => expect(v).toBeCloseTo(want[i]![k]!, 3));
+      expect(x).toMatchObject({ type: 'polyline', closed: true, layer: 'A' });
+    });
+    const near = (v: number): unknown => expect.closeTo(v, 9);
+    expect(e!.map((x) => x.type === 'polyline' && x.pts)).toEqual([
+      [{ x: near(10), y: near(22), b: near(1) }, { x: near(10), y: near(18) }],
+      [{ x: near(9), y: near(20.5), b: near(-1) }, { x: near(9), y: near(19.5), b: near(-1) }],
+    ]);
+  };
+  const dxf = (tags: string, after = ''): string => `0\nSECTION\n2\nENTITIES\n0\nREGION\n5\nAB\n8\nA\n${tags}0\nENDSEC\n${after}0\nEOF\n`;
+  const encode = (s: string): string =>
+    [...s].map((c) => (c === ' ' ? c : String.fromCharCode(159 - c.charCodeAt(0)))).join('').replaceAll('^', '^ ');
+
+  it('reads outlines and holes from all model formats', () => {
+    for (const version of [106, 400, 700]) verify(regionOutlines(sat(version), { layer: 'A' }));
+    for (const wide of [false, true]) verify(regionOutlines(sab(wide), { layer: 'A' }));
+  });
+
+  it('reads regions of DXF files before and after R2013', () => {
+    // Long lines are split into a group 1 and a group 3.
+    const split = (l: string): string => `1\n${encode(l.slice(0, 40))}\n${l.length > 40 ? `3\n${encode(l.slice(40))}\n` : ''}`;
+    const old = readDxf(dxf(sat(400).split('\n').map(split).join('')));
+    verify(old.doc.entities);
+    expect(old.notes.join(' ')).not.toMatch(/REGION/);
+    const hex = Buffer.from(sab()).toString('hex').toUpperCase().match(/.{1,254}/g)!;
+    const data = `0\nSECTION\n2\nACDSDATA\n0\nACDSRECORD\n320\nAB\n${hex.map((h) => `310\n${h}\n`).join('')}0\nENDSEC\n`;
+    verify(readDxf(dxf('', data)).doc.entities);
+  });
+
+  it('names regions that it cannot read', () => {
+    // Tilted, cut off, with a curve of another type, or without a model.
+    expect(regionOutlines(sat(400, 0), { layer: 'A' })).toBeNull();
+    expect(regionOutlines(sab().subarray(0, 900), { layer: 'A' })).toBeNull();
+    expect(regionOutlines(sat(400).replace('straight-curve', 'intcurve-curve'), { layer: 'A' })).toBeNull();
+    expect(readDxf(dxf('')).notes.join(' ')).toMatch(/REGION \(1\)/);
+  });
+
+  it('reads regions of DWG files', async () => {
+    const lib = await loadLib();
+    const b = readFileSync('tests/fixtures/libredwg_sample_2018.dwg');
+    const db = lib.convert(lib.dwg_read_data(b.buffer.slice(b.byteOffset, b.byteOffset + b.length) as ArrayBuffer, 0)!);
+    const read = (part: object) => {
+      db.entities = [{ type: 'REGION', layer: 'A', isVisible: true, handle: 'r', ...part }] as unknown as typeof db.entities;
+      return convertDwg(db);
+    };
+    db.header.INSUNITS = 4;
+    verify(read({ data: sat(400) }).doc.entities);
+    verify(read({ sabBytes: sab() }).doc.entities);
+    expect(read({}).notes.join(' ')).toMatch(/REGION \(1\)/);
+  }, 30_000);
 });

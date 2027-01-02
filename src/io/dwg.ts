@@ -5,7 +5,8 @@ import { transform } from '../core/entity';
 import { TAU } from '../core/geom';
 import { nearestAci } from '../core/color';
 import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, patternNote, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
-import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './dxfReader';
+import { regionOutlines } from './acis';
+import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './edges';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 /** Loosely typed view of a converted entity; fields are checked where they are used. */
@@ -43,14 +44,11 @@ export function readDwg(lib: LibreDwgEx, bytes: ArrayBuffer): ImportResult {
   const damaged = read.error >= CRITICAL;
   // Every drawing has layer 0. Some damaged files only show by its absence.
   if (!db.tables.LAYER.entries.length || (damaged && !db.entities.length)) throw new Error('This DWG file is damaged or incomplete and cannot be read.');
-  const result = convertDwg(db);
-  if (damaged) result.notes.unshift('Warning: this DWG file is damaged. Objects may be missing or wrong.');
-  return result;
+  return convertDwg(db, damaged ? ['Warning: this DWG file is damaged. Objects may be missing or wrong.'] : []);
 }
 
-export function convertDwg(db: DwgDatabase): ImportResult {
+export function convertDwg(db: DwgDatabase, notes: string[] = []): ImportResult {
   const skipped = new Map<string, number>();
-  const notes: string[] = [];
   let curves = 0;
   let wide = 0;
   let hidden = 0;
@@ -78,9 +76,9 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       case 'POINT':
         return [{ type: 'point', ...common, p: xy(e['position'] ?? e['point']) }];
       case 'CIRCLE':
-        return ocs({ type: 'circle', ...common, c: xy(e['center']), r: e['radius'] });
+        return ocs({ type: 'circle', ...common, c: xy(e['center']), r: Math.abs(e['radius']) });
       case 'ARC':
-        return ocs({ type: 'arc', ...common, c: xy(e['center']), r: e['radius'], a0: e['startAngle'], a1: e['endAngle'] });
+        return ocs({ type: 'arc', ...common, c: xy(e['center']), r: Math.abs(e['radius']), a0: e['startAngle'], a1: e['endAngle'] });
       case 'ELLIPSE': {
         let a0: number = e['startAngle'];
         let a1: number = e['endAngle'];
@@ -183,6 +181,12 @@ export function convertDwg(db: DwgDatabase): ImportResult {
           angle: kind === 1 ? Math.atan2(p2.y - p1.y, p2.x - p1.x) : e['rotationAngle'] || 0,
           ...(text && text !== '<>' ? { text } : {}),
         }];
+      }
+      case 'REGION': {
+        const model = (e['data'] || e['sabBytes']) as string | Uint8Array | undefined;
+        const out = model && regionOutlines(model, common);
+        if (!out) skipped.set(e.type, (skipped.get(e.type) ?? 0) + 1);
+        return out || [];
       }
       case 'VIEWPORT':
       case 'ATTDEF':

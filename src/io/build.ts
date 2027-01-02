@@ -7,7 +7,14 @@ export interface ImportResult {
   doc: Doc;
   /** Human-readable notes about anything that was converted or dropped. */
   notes: string[];
+  /** Millimetres per file unit that the file states; undefined when it does not say or the unit is unknown. */
+  unit?: number;
+  /** Read the same file with another unit, for files that state a wrong one. */
+  withUnit: (mm: number) => ImportResult;
 }
+
+/** DWG files start with their version, for example "AC1032", or "AC2.10" before 1987. */
+export const isDwg = (bytes: Uint8Array): boolean => /^AC\d[\d.]/.test(String.fromCharCode(...bytes.subarray(0, 4)));
 
 /** Millimetres per drawing unit for $INSUNITS; undefined when the file does not say or the code is unknown. */
 export function unitScale(insunits: number | undefined): number | undefined {
@@ -146,10 +153,14 @@ export function finish(
   entities: Entity[],
   insunits: number | undefined,
   skipped: Map<string, number>,
-  notes: string[],
+  before: readonly string[],
+  chosen?: number,
 ): ImportResult {
-  const scale = unitScale(insunits);
-  if (scale === undefined)
+  const notes = [...before];
+  const unit = unitScale(insunits);
+  const scale = chosen ?? unit;
+  if (chosen !== undefined && chosen !== unit) notes.push(`Read with the chosen unit (1 file unit = ${chosen} mm).`);
+  else if (scale === undefined)
     notes.push(insunits ? `Warning: the unit of the file (code ${insunits}) is not supported; millimetres were assumed.` : 'The file does not state its unit; millimetres were assumed.');
   else if (scale !== 1) notes.push(`Converted to millimetres (1 file unit = ${scale} mm).`);
   const k = scale ?? 1;
@@ -230,7 +241,7 @@ export function finish(
   if (skipped.size)
     notes.push('Not supported and skipped: ' + [...skipped].map(([t, n]) => `${t} (${n})`).join(', ') + '.');
   if (!top.length) notes.push('The drawing area is empty: the file has no supported objects in model space.');
-  return { doc: { ...newDoc(), layers: layerList, blocks: kept, entities: top }, notes };
+  return { doc: { ...newDoc(), layers: layerList, blocks: kept, entities: top }, notes, unit, withUnit: (mm) => finish(layers, blocks, entities, insunits, skipped, before, mm) };
 }
 
 /** Notes about parts of a drawing that are deliberately not imported. */
