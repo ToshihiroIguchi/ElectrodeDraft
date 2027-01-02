@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.dwg binary
+*.wasm binary
+dist/** -text linguist-generated
