@@ -4,7 +4,8 @@ A browser-based 2D CAD for the printing plates of multilayer electronic componen
 and multilayer inductors. It covers screen plate drawings and gravure plate drawings for internal
 electrode patterns.
 
-ElectrodeDraft is a static web page. There is no server part, and drawings never leave your computer.
+ElectrodeDraft is a static web page. A web server only delivers the page: drawings are processed in
+the browser and never leave your computer, also when the page comes from another computer.
 
 ## Features
 
@@ -36,17 +37,141 @@ ElectrodeDraft is a static web page. There is no server part, and drawings never
 **Drawing**: lines, polylines, rectangles, circles, arcs, text, dimensions, move, copy, rotate,
 scale, mirror, explode, object snap, ortho, grid snap, typed coordinates, layers, undo and redo.
 
-## Quick start
+## Quick start (Windows, Python only)
 
-Requires Node.js 22 or later.
+Requires Python 3.8 or later from [python.org](https://www.python.org/downloads/windows/) or the
+Microsoft Store. Node.js and Python packages are not needed, because the repository contains the
+built site in `dist/`.
 
-```sh
-npm install
-npm run dev
+1. Get the repository: **Code > Download ZIP** on GitHub and extract it, or use `git clone`.
+2. Open the folder in File Explorer, type `powershell` in the address bar and press Enter.
+3. Start the server:
+
+   ```powershell
+   python serve.py
+   ```
+
+4. Open <http://localhost:8000/> in a browser.
+
+Keep the window open while you use the page, and press Ctrl+C to stop the server. If `python` is not
+found, use `py serve.py`. Opening `dist/index.html` by double-click does not work, because browsers
+block the scripts of pages opened as files.
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `-p`, `--port` | Port, 1 to 65535 | `8000` |
+| `--lan` | Accept connections from other computers | Off: this computer only |
+| `--host` | Listen on one IPv4 address only. Cannot be combined with `--lan` | `127.0.0.1` |
+
+### Choose the port
+
+Add `--port` and a number, and use the same number in the browser:
+
+```powershell
+python serve.py --port 8080
 ```
 
-`npm run build` writes the static site to `dist/`. Copy that folder to any static web host; it also
-works in a subfolder. The server should send `.wasm` files as `application/wasm`.
+The address is then <http://localhost:8080/>. It can be combined with `--lan`:
+
+```powershell
+python serve.py --lan --port 8080
+```
+
+- Use a number from 1024 to 49151. Windows uses higher ones for outgoing connections.
+- With port 80 the address needs no number (`http://localhost/`), but other software often uses it.
+- If the server reports that the port is in use or reserved, choose another one. To see which
+  process uses a port:
+
+  ```powershell
+  Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalAddress, OwningProcess
+  ```
+
+  If nothing is listed, Windows may have reserved the port. This lists the reserved ranges:
+
+  ```powershell
+  netsh interface ipv4 show excludedportrange protocol=tcp
+  ```
+
+- The browser keeps the automatically saved drawing separately for each address and port. Save a DXF
+  file before you change either of them.
+
+### Publish on the local network (LAN)
+
+Anyone who can reach the port can open the page, without a password and without encryption. Use this
+on a trusted network only, and do not forward the port to the internet. Visitors get the application
+only: the server has no upload function, and each browser keeps its own drawings.
+
+**1. Start the server with `--lan`**
+
+```powershell
+python serve.py --lan
+```
+
+It prints the addresses to use, for example:
+
+```text
+This computer:   http://localhost:8000/
+Other computers: http://192.168.1.20:8000/
+Press Ctrl+C to stop.
+```
+
+If there are several addresses, try the first one first. The others often belong to virtual adapters
+such as WSL, Hyper-V or a VPN.
+
+**2. Check the network profile**
+
+```powershell
+Get-NetConnectionProfile | Select-Object Name, InterfaceAlias, NetworkCategory
+```
+
+The firewall rule below applies to `Private` and `DomainAuthenticated` networks. If your own trusted
+network is shown as `Public`, change it in *Settings > Network & internet*, in the properties of the
+connection, to *Private network*. Leave networks in cafes, hotels and similar places on public.
+
+**3. Allow the port in Windows Firewall**
+
+Open PowerShell with *Run as administrator* and add a rule. Use your port number if you changed it:
+
+```powershell
+New-NetFirewallRule -DisplayName "ElectrodeDraft" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8000 -Profile Private,Domain -RemoteAddress LocalSubnet
+```
+
+`LocalSubnet` admits only computers in the same subnet. If the other computers are in a different
+one, for example in another department, replace it with their range, such as `192.168.2.0/24`.
+
+Windows may also ask on the first start whether Python may communicate on the network. Allowing it
+there opens all ports for Python, so the rule above is narrower. Cancelling creates rules that
+*block* Python, and these override the rule above (see the table below).
+
+**4. Open the page on the other computer**
+
+Enter the address marked *Other computers*, including `http://` and the port. `localhost` always
+means the computer on which it is typed, so it does not work there.
+
+**If the other computer cannot connect**
+
+| Check | What to do |
+| --- | --- |
+| Does the address work on the server itself? | If not, check that the server is running and was started with `--lan` |
+| Is the port reachable? | On the other computer run `Test-NetConnection 192.168.1.20 -Port 8000`. `TcpTestSucceeded` must be `True` |
+| Does the firewall block Python? | Open `wf.msc` > *Inbound Rules* and disable or delete the blocking rules for Python |
+| Are the port in the rule and the network profile right? | Repeat steps 2 and 3 |
+| Are both computers in the same network? | Guest Wi-Fi and access points with client isolation separate devices |
+| Is there other security software or a company policy? | Ask your administrator to open the port |
+| Did it work before? | The address may have changed. Read it again from the server window, or reserve a fixed address in the router |
+
+The server stops when its window is closed, when you sign out, or when the computer sleeps.
+
+**Stop publishing**: press Ctrl+C, then remove the rule in PowerShell as administrator:
+
+```powershell
+Remove-NetFirewallRule -DisplayName "ElectrodeDraft"
+```
+
+### Other web servers
+
+`dist/` can be copied to any static web host and also works in a subfolder. The server should send
+`.wasm` files as `application/wasm`.
 
 To publish on GitHub Pages, set *Settings > Pages > Source* to *GitHub Actions* and run the
 *Deploy to GitHub Pages* workflow.
@@ -110,10 +235,18 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 
 ## Development
 
+Changing the source requires Node.js 22 or later.
+
 ```sh
+npm install
+npm run dev
 npm run typecheck
 npm test
+npm run build
 ```
+
+`npm run build` updates `dist/`. Commit it together with the source: users without Node.js run this
+copy, and CI fails if it does not match.
 
 | Folder | Content |
 | --- | --- |
