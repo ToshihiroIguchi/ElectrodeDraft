@@ -7,6 +7,9 @@ import { makeInsert, makeLayer, newDoc } from '../src/core/doc';
 import { decodeDxf, readDxf } from '../src/io/dxfReader';
 import { writeDxf } from '../src/io/dxfWriter';
 import { convertDwg, readDwg } from '../src/io/dwg';
+import { fitSplinePoints, unitScale } from '../src/io/build';
+import { readFile } from '../src/ui/files';
+import { clustersOf } from '../src/ui/renderer';
 import { plainMText, wrapText } from '../src/io/mtext';
 import { pdfLayout, filmContent, plotDoc, writePdf, type PdfOptions } from '../src/io/pdf';
 import { loadLib } from './helpers';
@@ -259,5 +262,200 @@ describe('film fills', () => {
   });
   it('keeps a hole open that has a colour of its own', async () => {
     expect(await fills([sq(0, 4), sq(1, 2, { color: 1 })])).toBe(1);
+  });
+});
+
+describe('opening files', () => {
+  const line = '0\nLINE\n8\nA\n10\n0\n20\n0\n11\n5\n21\n5\n';
+  const file = (entities: string, before = ''): string => `${before}0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;
+  const text = (s: string): Uint8Array => new TextEncoder().encode(s);
+  const dwg = readFileSync('tests/fixtures/libredwg_sample_2018.dwg');
+  const buffer = (b: Uint8Array): ArrayBuffer => new Uint8Array(b).buffer;
+
+  it('rejects damaged DWG files instead of opening an empty drawing', async () => {
+    const lib = await loadLib();
+    for (const part of [dwg.subarray(0, 6), dwg.subarray(0, dwg.length / 2), dwg.subarray(0, dwg.length * 0.95)])
+      expect(() => readDwg(lib, buffer(part))).toThrow(/damaged or incomplete/);
+    // The library stays usable afterwards.
+    expect(readDwg(lib, buffer(dwg)).doc.entities).toHaveLength(6);
+  }, 30_000);
+
+  it('rejects or reports DXF files that were cut off', () => {
+    const blocks = '0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nX\n0\nENDBLK\n';
+    expect(() => readDxf(blocks)).toThrow(/incomplete/);
+    expect(() => readDxf(`${blocks}0\nENDSEC\n`)).toThrow(/incomplete/);
+    expect(() => readDxf('0\nSECTION\n2\nHEADER\n9\n$ACADVER\n')).toThrow(/incomplete/);
+    // The last object may be incomplete, so it is left out.
+    const cut = readDxf(`0\nSECTION\n2\nENTITIES\n${line}0\nLINE\n8\nA\n10\n7\n`);
+    expect(cut.doc.entities).toHaveLength(1);
+    expect(cut.notes.join(' ')).toMatch(/incomplete/);
+    expect(readDxf(file(line)).notes.join(' ')).not.toMatch(/incomplete/);
+    // Cut off before the first object is complete: there is nothing to open.
+    for (const part of ['', '0\n', '0\nLINE']) expect(() => readDxf(`0\nSECTION\n2\nENTITIES\n${part}`)).toThrow(/incomplete/);
+    // A missing end mark alone loses nothing.
+    expect(readDxf(file(line).replace('0\nEOF\n', '')).notes.join(' ')).not.toMatch(/incomplete/);
+  });
+
+  it('names external references, paper space objects and empty drawings', () => {
+    const r = readDxf(file('0\nINSERT\n8\nA\n2\nXR\n' + line.replace('8\nA', '8\nA\n67\n1'),
+      '0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nXR\n70\n4\n1\nother.dwg\n0\nENDBLK\n0\nBLOCK\n2\n*Paper_Space0\n' + line + '0\nVIEWPORT\n0\nENDBLK\n0\nENDSEC\n'));
+    expect(r.notes.join(' ')).toMatch(/external reference.*XR/);
+    expect(r.notes.join(' ')).toMatch(/2 object\(s\) in paper space/);
+    expect(readDxf(file('')).notes.join(' ')).toMatch(/drawing area is empty/);
+    expect(readDxf(file(line)).notes.join(' ')).not.toMatch(/external|paper|empty/);
+  });
+
+  it('keeps paper space out of model space, unless model space is empty', async () => {
+    const other = line.replace('8\nA', '8\nB');
+    const paper = (s: string): string => s.replace('0\nLINE\n', '0\nLINE\n67\n1\n');
+    expect(readDxf(file(line + paper(other))).doc.entities.map((e) => e.layer)).toEqual(['A']);
+    const only = readDxf(file(paper(other)));
+    expect(only.doc.entities.map((e) => e.layer)).toEqual(['B']);
+    expect(only.notes.join(' ')).toMatch(/Model space is empty/);
+
+    // A model with only hidden or unsupported objects is not empty.
+    for (const rest of ['0\nLINE\n60\n1\n', '0\n3DSOLID\n8\n0\n']) {
+      const r = readDxf(file(rest + paper(other)));
+      expect(r.doc.entities).toEqual([]);
+      expect(r.notes.join(' ')).toMatch(/1 object\(s\) in paper space/);
+    }
+
+    const lib = await loadLib();
+    const db = lib.convert(lib.dwg_read_data(buffer(dwg), 0)!);
+    const layout = db.tables.BLOCK_RECORD.entries.find((b) => /^\*paper_space$/i.test(b.name))!;
+    layout.entities = db.entities.filter((e) => e.type === 'LINE');
+    const mixed = convertDwg(db);
+    expect(mixed.doc.entities.map((e) => e.type).sort()).toEqual(['circle', 'polyline', 'text']);
+    expect(mixed.notes.join(' ')).toMatch(/3 object\(s\) in paper space/);
+    const rest = db.entities.filter((e) => e.type !== 'LINE');
+    for (const e of rest) e.isVisible = false;
+    expect(convertDwg(db).doc.entities).toEqual([]);
+    for (const e of rest) e.isVisible = true;
+    layout.entities = [...db.entities];
+    const moved = convertDwg(db);
+    expect(moved.doc.entities).toHaveLength(6);
+    expect(moved.notes.join(' ')).toMatch(/Model space is empty/);
+  }, 30_000);
+
+  it('knows survey units and names unknown ones', () => {
+    expect(unitScale(21)).toBeCloseTo(304.8006096, 7);
+    expect([unitScale(3), unitScale(7), unitScale(0), unitScale(99)]).toEqual([1_609_344, 1e6, undefined, undefined]);
+    const unit = (n: number): string => readDxf(file(line, `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n${n}\n0\nENDSEC\n`)).notes.join(' ');
+    expect(unit(99)).toMatch(/code 99/);
+    expect(unit(0)).toMatch(/does not state/);
+  });
+
+  it('draws splines without control points as curves through their fit points', () => {
+    const fit = [{ x: 70, y: 0 }, { x: 75, y: 5 }, { x: 80, y: 0 }, { x: 85, y: 4 }];
+    const pts = fitSplinePoints(fit);
+    for (const [i, p] of fit.entries()) expect(pts[i * 24]).toEqual(p);
+    // Slope at the start, from the first two steps.
+    const [o, p1, p2] = fitSplinePoints(fit, false, { x: 1, y: 0 });
+    expect((4 * (p1!.y - o!.y) - (p2!.y - o!.y)) / (4 * (p1!.x - o!.x) - (p2!.x - o!.x))).toBeCloseTo(0, 2);
+    // Degree 1 means straight lines.
+    const corner = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }];
+    const straight = (flag: number) => readDxf(file(`0\nSPLINE\n8\n0\n70\n${flag}\n71\n1\n` + corner.map((p) => `11\n${p.x}\n21\n${p.y}\n`).join(''))).doc.entities[0];
+    expect(straight(8)).toMatchObject({ pts: corner, closed: false });
+    expect(straight(9)).toMatchObject({ pts: corner, closed: true });
+    // Points on a circle give a closed curve close to that circle.
+    const ring = Array.from({ length: 12 }, (_, i) => ({ x: Math.cos((i * Math.PI) / 6), y: Math.sin((i * Math.PI) / 6) }));
+    const round = fitSplinePoints(ring, true);
+    expect(round).toHaveLength(12 * 24 + 1);
+    for (const p of round) expect(Math.hypot(p.x, p.y)).toBeCloseTo(1, 3);
+    const e = readDxf(file('0\nSPLINE\n8\n0\n70\n1\n71\n3\n' + ring.map((p) => `11\n${p.x}\n21\n${p.y}\n`).join(''))).doc.entities[0]!;
+    expect(e.type === 'polyline' && [e.closed, e.pts.length]).toEqual([true, 288]);
+  });
+
+  it('reads binary DXF of both generations', () => {
+    const encode = (ascii: string, short: boolean): Uint8Array => {
+      const out: number[] = [...text('AutoCAD Binary DXF\r\n\x1a\0')];
+      const lines = ascii.trimEnd().split('\n');
+      for (let i = 0; i < lines.length; i += 2) {
+        const code = Number(lines[i]);
+        if (!short) out.push(code & 255, code >> 8);
+        else if (code < 255) out.push(code);
+        else out.push(255, code & 255, code >> 8);
+        const value = new DataView(new ArrayBuffer(8));
+        if (code >= 10 && code < 60) {
+          value.setFloat64(0, Number(lines[i + 1]), true);
+          out.push(...new Uint8Array(value.buffer));
+        } else if (code >= 60 && code < 80) {
+          value.setInt16(0, Number(lines[i + 1]), true);
+          out.push(...new Uint8Array(value.buffer, 0, 2));
+        } else if (code === 310) out.push(2, 1, 0);
+        else out.push(...text(lines[i + 1]!), 0);
+      }
+      return new Uint8Array(out);
+    };
+    const source = file(`${line}62\n3\n310\nxx\n1001\nAPP\n`.replace('8\nA', '8\n電極'));
+    for (const short of [false, true]) {
+      const bytes = encode(source, short);
+      expect(readDxf(decodeDxf(bytes)).doc.entities).toEqual([{ type: 'line', layer: '電極', color: 3, p1: { x: 0, y: 0 }, p2: { x: 5, y: 5 } }]);
+      expect(() => readDxf(decodeDxf(bytes.subarray(0, 40)))).toThrow();
+    }
+  });
+
+  it('keeps one layer when a file defines it twice', () => {
+    const r = readDxf(file(line, '0\nSECTION\n2\nTABLES\n0\nLAYER\n2\n0\n62\n1\n0\nLAYER\n2\n0\n62\n2\n0\nENDSEC\n'));
+    expect(r.doc.layers.map((l) => [l.name, l.color])).toEqual([['0', 1], ['A', 7]]);
+  });
+
+  it('measures circles and arcs exactly', () => {
+    const box = (e: object): number[] => Object.values(bounds({}, e as Entity)).map((v) => Math.round(v * 1e9) / 1e9 + 0);
+    const c = { x: 1, y: 2 };
+    expect(box({ type: 'circle', layer, c, r: 3 })).toEqual([-2, -1, 4, 5]);
+    expect(box({ type: 'arc', layer, c, r: 3, a0: 0, a1: Math.PI })).toEqual([-2, 2, 4, 5]);
+    expect(box({ type: 'arc', layer, c, r: 3, a0: -Math.PI / 2, a1: Math.PI / 2 })).toEqual([1, -1, 4, 5]);
+    expect(box({ type: 'arc', layer, c, r: 3, a0: 1.5 * Math.PI, a1: 0 })).toEqual([1, -1, 4, 2]);
+  });
+
+  it('separates filled shapes that do not touch, and joins those that do', () => {
+    const square = (x: number, s: number): Entity => ({ type: 'polyline', layer, closed: true, pts: [{ x, y: 0 }, { x: x + s, y: 0 }, { x: x + s, y: s }, { x, y: s }] });
+    const row = Array.from({ length: 100 }, (_, i) => square(i * 2, 1));
+    expect(new Set(clustersOf(newDoc(), row).values()).size).toBe(100);
+    expect(new Set(clustersOf(newDoc(), [...row, square(0.5, 2)]).values()).size).toBe(99);
+    for (const all of [[...row, square(-1, 300)], [square(-1, 300), ...row]]) expect(new Set(clustersOf(newDoc(), all).values()).size).toBe(1);
+  });
+
+  it('groups filled shapes like a comparison of all pairs, also with outliers and long shapes', () => {
+    const rect = (x: number, y: number, w: number, h: number): Entity => ({ type: 'polyline', layer, closed: true, pts: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] });
+    let seed = 1;
+    const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let round = 0; round < 20; round++) {
+      const list = Array.from({ length: 150 }, () => {
+        const long = rnd();
+        return rect(rnd() * 100 - 50, rnd() * 100 - 50, long < 0.03 ? 150 * rnd() : rnd() * 2, long > 0.97 ? 150 * rnd() : rnd() * 2);
+      });
+      list.push(rect(1e9, 1e9, 1, 1));
+      const group = list.map((_, i) => i);
+      for (let i = 0; i < list.length; i++)
+        for (let j = 0; j < i; j++) {
+          const [a, b] = [bounds({}, list[i]!), bounds({}, list[j]!)];
+          if (a.x0 <= b.x1 && a.x1 >= b.x0 && a.y0 <= b.y1 && a.y1 >= b.y0 && group[i] !== group[j]) {
+            const [from, to] = [group[i], group[j]!];
+            group.forEach((g, k) => { if (g === from) group[k] = to; });
+          }
+        }
+      const found = clustersOf(newDoc(), list);
+      const pairs = new Set(list.map((e, i) => `${group[i]} ${found.get(e)}`));
+      expect([pairs.size, new Set(found.values()).size]).toEqual([new Set(group).size, new Set(group).size]);
+    }
+    // Comparing all pairs would take minutes here.
+    const far = Array.from({ length: 100_000 }, (_, i) => rect((i % 400) * 2, Math.floor(i / 400) * 2, 1, 1));
+    const stripes = Array.from({ length: 50_000 }, (_, i) => rect(i * 2, 0, 1, 1000));
+    for (const many of [[...far, rect(1e9, 1e9, 1, 1)], stripes]) expect(new Set(clustersOf(newDoc(), many).values()).size).toBe(many.length);
+  }, 20_000);
+
+  it('accepts UTF-16, blank lines at the start and DXF named .dwg', async () => {
+    const utf16 = (little: boolean): Uint8Array => {
+      const s = '\ufeff' + file(line);
+      const v = new DataView(new ArrayBuffer(s.length * 2));
+      [...s].forEach((c, i) => v.setUint16(i * 2, c.charCodeAt(0), little));
+      return new Uint8Array(v.buffer);
+    };
+    for (const b of [utf16(true), utf16(false), text(`\n\r\n${file(line)}`)]) expect(readDxf(decodeDxf(b)).doc.entities).toHaveLength(1);
+    expect((await readFile(new File([file(line)], 'a.dwg'))).doc.entities).toHaveLength(1);
+    await expect(readFile(new File(['%PDF-1.4\n'], 'a.dwg'))).rejects.toThrow(/not a DWG/);
+    await expect(readFile(new File([], 'a.dwg'))).rejects.toThrow(/not a DWG/);
   });
 });
