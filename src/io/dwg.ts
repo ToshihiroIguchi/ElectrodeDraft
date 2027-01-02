@@ -4,7 +4,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, patternNote, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './dxfReader';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
@@ -54,6 +54,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
   let curves = 0;
   let wide = 0;
   let hidden = 0;
+  let patterns = 0;
   const dimDefault: DimStyle = { text: db.header.DIMTXT as number, scale: db.header.DIMSCALE as number };
   const dimStyles = new Map(db.tables.DIMSTYLE.entries.map((s): [string, DimStyle] => [s.name.toUpperCase(), { text: s.DIMTXT, scale: s.DIMSCALE, factor: s.DIMLFAC ?? 1 }]));
 
@@ -91,6 +92,11 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       case 'POLYLINE_2D':
       case 'POLYLINE3D':
       case 'POLYLINE_3D': {
+        // Meshes list their faces as vertices at the origin. In LWPOLYLINE these bits have another meaning.
+        if (e.type !== 'LWPOLYLINE' && ((e['flag'] as number) ?? 0) & (16 | 64)) {
+          skipped.set('POLYLINE mesh', (skipped.get('POLYLINE mesh') ?? 0) + 1);
+          return [];
+        }
         const raw = (e['vertices'] ?? []) as (Pt & { bulge?: number; flag?: number; startWidth?: number; endWidth?: number })[];
         const pts = raw.filter((v) => e.type === 'LWPOLYLINE' || !((v.flag ?? 0) & 16)).map((v) => vertex(xy(v), v.bulge ?? 0));
         if (e['constantWidth'] || raw.some((v) => v.startWidth || v.endWidth)) wide++;
@@ -151,7 +157,10 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       }
       case 'HATCH': {
         const loops = ((e['boundaryPaths'] ?? []) as DwgBoundaryPath[]).map(hatchLoop).filter((l) => l.length > 1);
-        return loops.length ? ocs({ type: 'hatch', ...common, solid: e['solidFill'] === 1, loops }) : [];
+        if (!loops.length) return [];
+        const solid = e['solidFill'] === 1;
+        if (!solid) patterns++;
+        return ocs({ type: 'hatch', ...common, solid, loops });
       }
       case 'DIMENSION': {
         const kind = ((e['dimensionType'] as number) ?? 0) & 15;
@@ -217,6 +226,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
   if (curves) notes.push(`${curves} spline(s) were converted to polylines.`);
   if (hidden) notes.push(hiddenNote(hidden));
   if (wide) notes.push(wideNote(wide));
+  if (patterns) notes.push(patternNote(patterns));
   return finish(layers, blocks, entities, Number(db.header.INSUNITS) || 0, skipped, notes);
 }
 

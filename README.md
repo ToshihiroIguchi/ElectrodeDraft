@@ -81,7 +81,7 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 - All lengths are in millimetres. Files in other units are converted on import.
 - Closed shapes on a layer with **Fill** represent printed area. Overlapping shapes on the same
   layer follow the even-odd rule, so an overlap appears as a hole. Use **Unite** to merge them.
-  A hatch is always filled, also when an outline is drawn around it.
+  A solid hatch is always filled, also when an outline is drawn around it.
 - The film output contains only closed outlines and text on layers with **Fill**. The export dialog lists
   the layers it prints and everything it leaves out.
 - The screen plate is drawn as seen from the print side.
@@ -91,7 +91,8 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
 - Check the first plate of every new workflow with your plate maker. The DXF output is validated
   with ezdxf, but it has not been tested with every CAD or CAM system.
 - On import, splines become polylines, line types are kept per layer only, and polylines with a
-  width become centre lines. The import notes list splines, wide polylines and skipped objects.
+  width become centre lines. Pattern hatches become outlines without their pattern lines, and meshes
+  are skipped. The import notes list all of these.
 - Paper space layouts and external references are not imported, and the import notes name them. If
   model space is empty, the current layout is imported instead.
 - Splines stored with fit points only are interpolated, so they can differ slightly from the source

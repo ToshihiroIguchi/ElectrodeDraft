@@ -3,7 +3,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU, norm, rad } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, patternNote, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 type Tag = readonly [number, string];
@@ -163,6 +163,7 @@ class EntityReader {
   curves = 0;
   wide = 0;
   hidden = 0;
+  patterns = 0;
   paper = 0;
   skip(type: string): void {
     this.skipped.set(type, (this.skipped.get(type) ?? 0) + 1);
@@ -373,7 +374,10 @@ class EntityReader {
       }
       if (loop.length > 1) loops.push(loop);
     }
-    return loops.length ? { type: 'hatch', ...common, solid: r.num(70) === 1, loops } : null;
+    if (!loops.length) return null;
+    const solid = r.num(70) === 1;
+    if (!solid) this.patterns++;
+    return { type: 'hatch', ...common, solid, loops };
   }
 }
 
@@ -495,5 +499,6 @@ export function readDxf(text: string): ImportResult {
   if (reader.curves) notes.push(`${reader.curves} spline(s) were converted to polylines.`);
   if (reader.hidden) notes.push(hiddenNote(reader.hidden));
   if (reader.wide) notes.push(wideNote(reader.wide));
+  if (reader.patterns) notes.push(patternNote(reader.patterns));
   return finish(layers, blocks, entities, Number(header.get('$INSUNITS')) || 0, reader.skipped, notes);
 }

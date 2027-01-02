@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest';
 import type { Doc, Entity } from '../src/core/types';
 import { bounds, dimText, extents } from '../src/core/entity';
 import { makeInsert, makeLayer, newDoc } from '../src/core/doc';
+import { apply, invert, type Mat } from '../src/core/geom';
 import { decodeDxf, readDxf } from '../src/io/dxfReader';
 import { writeDxf } from '../src/io/dxfWriter';
 import { convertDwg, readDwg } from '../src/io/dwg';
 import { fitSplinePoints, unitScale } from '../src/io/build';
 import { readFile } from '../src/ui/files';
-import { clustersOf } from '../src/ui/renderer';
+import { View, clustersOf } from '../src/ui/renderer';
 import { plainMText, wrapText } from '../src/io/mtext';
 import { pdfLayout, filmContent, plotDoc, writePdf, type PdfOptions } from '../src/io/pdf';
 import { loadLib } from './helpers';
@@ -445,6 +446,69 @@ describe('opening files', () => {
     const stripes = Array.from({ length: 50_000 }, (_, i) => rect(i * 2, 0, 1, 1000));
     for (const many of [[...far, rect(1e9, 1e9, 1, 1)], stripes]) expect(new Set(clustersOf(newDoc(), many).values()).size).toBe(many.length);
   }, 20_000);
+
+  it('skips DWG meshes instead of drawing their faces as lines to the origin', async () => {
+    const lib = await loadLib();
+    const db = lib.convert(lib.dwg_read_data(buffer(dwg), 0)!);
+    const common = { layer: '0', isVisible: true };
+    const corners = [{ x: 7, y: 3, flag: 192 }, { x: 8, y: 4, flag: 192 }, { x: 7, y: 4, flag: 192 }];
+    const poly = (handle: string, type: string, flag: number, vertices: object[]): object => ({ ...common, handle, type, flag, vertices });
+    db.entities = [
+      // A polyface mesh as LibreDWG returns it: corners first, then the faces without a position.
+      poly('a', 'POLYLINE2D', 64, [...corners, { x: 0, y: 0, flag: 128, polyfaceIndex0: 1 }]),
+      poly('b', 'POLYLINE3D', 16, corners),
+      poly('c', 'POLYLINE2D', 1, corners.map(({ x, y }) => ({ x, y }))),
+      // In LWPOLYLINE, 16 is part of the native flags and does not mean a mesh.
+      poly('d', 'LWPOLYLINE', 528, corners.map(({ x, y }) => ({ x, y }))),
+    ] as unknown as typeof db.entities;
+    const r = convertDwg(db);
+    expect(r.doc.entities.map((e) => e.type === 'polyline' && [e.closed, e.pts.length])).toEqual([[true, 3], [true, 3]]);
+    expect(extents(r.doc)).toEqual({ x0: 7, y0: 3, x1: 8, y1: 4 });
+    expect(r.notes.join(' ')).toMatch(/POLYLINE mesh \(2\)/);
+  }, 30_000);
+
+  it('names pattern hatches, which lose their pattern', async () => {
+    const hatch = (solid: number): string =>
+      `0\nHATCH\n8\nA\n2\n${solid ? 'SOLID' : 'ANSI31'}\n70\n${solid}\n91\n1\n92\n2\n72\n0\n73\n1\n93\n3\n10\n0\n20\n0\n10\n1\n20\n0\n10\n1\n20\n1\n`;
+    const lib = await loadLib();
+    const db = lib.convert(lib.dwg_read_data(buffer(dwg), 0)!);
+    const native = (handle: string, solidFill: number): object =>
+      ({ layer: '0', isVisible: true, type: 'HATCH', handle, solidFill, boundaryPaths: [{ boundaryPathTypeFlag: 2, vertices: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }] }] });
+    const read = (...kinds: number[]) => {
+      db.entities = kinds.map((k, i) => native(String(i), k)) as unknown as typeof db.entities;
+      return [readDxf(file(kinds.map(hatch).join(''))), convertDwg(db)];
+    };
+    for (const r of read(0, 1)) {
+      expect(r.doc.entities.map((e) => e.type === 'hatch' && e.solid)).toEqual([false, true]);
+      expect(r.notes.join(' ')).toMatch(/1 pattern hatch/);
+    }
+    for (const r of read(1)) expect(r.notes.join(' ')).not.toMatch(/pattern/);
+  }, 30_000);
+
+  it('fits drawings of any size into the view', () => {
+    const view = new View();
+    [view.w, view.h] = [600, 400];
+    for (const size of [0.01, 300, 3.5e6, 1e9]) {
+      const box = { x0: -size, y0: 0, x1: size, y1: size };
+      view.fit(box);
+      const seen = view.box();
+      expect(seen.x0 < box.x0 && seen.x1 > box.x1 && seen.y0 < box.y0 && seen.y1 > box.y1, String(size)).toBe(true);
+      // The drawing uses most of the view, and one step of the wheel does not jump.
+      expect((seen.x1 - seen.x0) / (2 * size)).toBeLessThan(1.2);
+      const before = view.zoom;
+      view.zoomAt({ x: 300, y: 200 }, 0.8);
+      expect(view.zoom / before).toBeCloseTo(0.8, 9);
+    }
+  });
+
+  it('inverts tiny scales, but not collapsed axes', () => {
+    // A block of scale 0.001 in a drawing of 1000 km, fitted into the view.
+    const k = 5e-10;
+    const inv = invert([k, 0, 0, -k, 300, 200])!;
+    const p = apply(inv, { x: 301, y: 199 });
+    expect([p.x * k, p.y * k]).toEqual([expect.closeTo(1, 9), expect.closeTo(1, 9)]);
+    for (const flat of [[0, 0, 0, 0, 1, 1], [1, 0, 0, 0, 0, 0], [1, 2, 2, 4, 0, 0], [NaN, 0, 0, 1, 0, 0]] as Mat[]) expect(invert(flat)).toBeNull();
+  });
 
   it('accepts UTF-16, blank lines at the start and DXF named .dwg', async () => {
     const utf16 = (little: boolean): Uint8Array => {
