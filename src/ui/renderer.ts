@@ -67,24 +67,47 @@ const clusterCache = new WeakMap<readonly Entity[], Map<Entity, number>>();
  * Number the groups of closed shapes whose bounds touch. Only shapes in the same group can
  * overlap, and filling small groups is far faster than filling one path with every shape.
  */
-function clustersOf(doc: Doc, entities: readonly Entity[]): Map<Entity, number> {
+export function clustersOf(doc: Doc, entities: readonly Entity[]): Map<Entity, number> {
   const hit = clusterCache.get(entities);
   if (hit) return hit;
-  const list = entities.filter(isClosedShape).map((e) => ({ e, b: bounds(doc.blocks, e) }));
+  const list = entities.filter(isClosedShape).map((e) => ({ e, b: bounds(doc.blocks, e) })).filter(({ b }) => !isEmpty(b));
   list.sort((p, q) => p.b.x0 - q.b.x0);
   const parent = list.map((_, i) => i);
   const root = (i: number): number => {
     while (parent[i] !== i) i = parent[i] = parent[parent[i]!]!;
     return i;
   };
-  let active: number[] = [];
+  const join = (i: number, j: number): void => {
+    if (boxesTouch(list[i]!.b, list[j]!.b)) parent[root(j)] = root(i);
+  };
+  // Compare only shapes that share a cell of a grid. The cells have the size of a typical shape, so
+  // a few objects far away from the others do not matter.
+  const median = (sizes: number[]): number => sizes.sort((p, q) => p - q)[sizes.length >> 1] || sizes.at(-1) || 1;
+  const w = median(list.map(({ b }) => b.x1 - b.x0));
+  const h = median(list.map(({ b }) => b.y1 - b.y0));
+  const MAX_CELLS = 64;
+  const grid = new Map<number, number[]>();
   list.forEach(({ b }, i) => {
-    active = active.filter((j) => list[j]!.b.x1 >= b.x0);
-    for (const j of active) {
-      const o = list[j]!.b;
-      if (o.y0 <= b.y1 && o.y1 >= b.y0) parent[root(j)] = root(i);
+    const [c0, c1, r0, r1] = [Math.floor(b.x0 / w), Math.floor(b.x1 / w), Math.floor(b.y0 / h), Math.floor(b.y1 / h)];
+    if ((c1 - c0 + 1) * (r1 - r0 + 1) > MAX_CELLS) {
+      // A large shape is compared with every shape that overlaps it in x. Those that begin further
+      // left than the widest small shape are large themselves and have already found this one.
+      for (let j = i + 1; j < list.length && list[j]!.b.x0 <= b.x1; j++) join(i, j);
+      for (let j = i - 1; j >= 0 && list[j]!.b.x0 >= b.x0 - MAX_CELLS * w; j--) join(i, j);
+      return;
     }
-    active.push(i);
+    for (let c = c0; c <= c1; c++)
+      for (let r = r0; r <= r1; r++) {
+        // Different cells may share a key. That only costs a comparison.
+        const key = Math.imul(c, 73_856_093) ^ Math.imul(r, 19_349_663);
+        const cell = grid.get(key);
+        if (!cell) {
+          grid.set(key, [i]);
+          continue;
+        }
+        for (const j of cell) join(i, j);
+        cell.push(i);
+      }
   });
   const out = new Map(list.map(({ e }, i) => [e, root(i)]));
   clusterCache.set(entities, out);
@@ -153,7 +176,6 @@ export class SceneRenderer {
     const k = Math.sqrt(Math.abs(det(m)));
     const tol = 0.2 / k;
     const fills = new Map<string, { color: string; path: Path2D }>();
-    const clusters = clustersOf(this.doc, entities);
     for (const e of entities) {
       const name = effectiveLayer(e, parent);
       const layer = this.layers.get(name);
@@ -189,7 +211,7 @@ export class SceneRenderer {
       if ((layer?.fill && isClosedShape(e)) || solid) {
         // Touching shapes of a filled layer share one path: overlaps follow the even-odd rule.
         // A hatch is a region of its own. Film and area report use the same rules.
-        const key = e.type === 'hatch' ? `hatch ${fills.size}` : `${clusters.get(e) ?? 0} ${name}`;
+        const key = e.type === 'hatch' ? `hatch ${fills.size}` : `${clustersOf(this.doc, entities).get(e) ?? 0} ${name}`;
         let fill = fills.get(key);
         if (!fill) fills.set(key, (fill = { color, path: new Path2D() }));
         this.trace(fill.path, loops, m);

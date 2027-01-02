@@ -147,6 +147,16 @@ export function bounds(blocks: Doc['blocks'], e: Entity): Box {
   if (hit) return hit;
   let box: Box;
   if (e.type === 'point') box = boxOf([e.p]);
+  else if (e.type === 'circle') {
+    const r = Math.abs(e.r);
+    box = { x0: e.c.x - r, y0: e.c.y - r, x1: e.c.x + r, y1: e.c.y + r };
+  } else if (e.type === 'arc') {
+    // Both ends, and every quadrant point the arc passes.
+    const s = sweep(e.a0, e.a1);
+    const at = [e.a0, e.a0 + s];
+    for (let q = Math.ceil(e.a0 / (TAU / 4)); q * (TAU / 4) < e.a0 + s; q++) at.push(q * (TAU / 4));
+    box = boxOf(at.map((a) => polar(e.c, e.r, a)));
+  }
   else if (e.type === 'text') {
     const lines = e.text.split('\n');
     const w = Math.max(...lines.map(textWidth)) * e.h;

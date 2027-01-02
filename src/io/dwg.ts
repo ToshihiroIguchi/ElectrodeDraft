@@ -4,7 +4,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './dxfReader';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
@@ -14,17 +14,38 @@ type Raw = DwgEntity & Record<string, any>;
 
 const xy = (p: Pt | undefined): Pt => ({ x: p?.x ?? 0, y: p?.y ?? 0 });
 
+/** LibreDWG error bits from here on mean that parts of the file could not be read. */
+const CRITICAL = 128;
+const OUT_OF_MEMORY = 8192;
+
 /** Read DWG bytes with an initialised LibreDWG module. */
 export function readDwg(lib: LibreDwgEx, bytes: ArrayBuffer): ImportResult {
-  const data = lib.dwg_read_data(bytes, 0);
-  if (!data) throw new Error('LibreDWG could not read this DWG file.');
+  // dwg_read_data() only logs the error code, so the file is read one level below it.
+  const name = 'drawing.dwg';
+  let read: { error: number; data: number };
+  lib.FS.writeFile(name, new Uint8Array(bytes));
+  try {
+    read = lib.dwg_read_file(name) as typeof read;
+  } finally {
+    lib.FS.unlink(name);
+  }
+  if (read.error & OUT_OF_MEMORY) {
+    lib.dwg_abandon(read.data);
+    throw new Error('This DWG file is too large to be read.');
+  }
+  if (!read.data) throw new Error('LibreDWG could not read this DWG file.');
   let db: DwgDatabase;
   try {
-    db = lib.convert(data);
+    db = lib.convert(read.data);
   } finally {
-    lib.dwg_free(data);
+    lib.dwg_free(read.data);
   }
-  return convertDwg(db);
+  const damaged = read.error >= CRITICAL;
+  // Every drawing has layer 0. Some damaged files only show by its absence.
+  if (!db.tables.LAYER.entries.length || (damaged && !db.entities.length)) throw new Error('This DWG file is damaged or incomplete and cannot be read.');
+  const result = convertDwg(db);
+  if (damaged) result.notes.unshift('Warning: this DWG file is damaged. Objects may be missing or wrong.');
+  return result;
 }
 
 export function convertDwg(db: DwgDatabase): ImportResult {
@@ -84,7 +105,7 @@ export function convertDwg(db: DwgDatabase): ImportResult {
         const w = e['weights'] as number[] | undefined;
         const pts = ctrl.length
           ? splinePoints(e['degree'], e['knots'] ?? [], ctrl, w?.length === ctrl.length ? w : undefined)
-          : ((e['fitPoints'] ?? []) as Pt[]).map(xy);
+          : fitSplinePoints((e['fitPoints'] ?? []) as Pt[], !!((e['flag'] as number) & 1), e['startTangent'] as Pt | undefined, e['endTangent'] as Pt | undefined, e['degree']);
         const s = splineEntity(common, pts);
         return s ? [s] : [];
       }
@@ -163,10 +184,10 @@ export function convertDwg(db: DwgDatabase): ImportResult {
         return [];
     }
   };
-  const list = (src: readonly DwgEntity[]): Entity[] => {
+  const list = (src: readonly DwgEntity[], skip: ReadonlySet<string> = new Set()): Entity[] => {
     // LibreDWG lists attributes twice: on their insert and as entities of the space.
     const owned = new Set(src.flatMap((e) => ((e as Raw)['attribs'] ?? []).map((a: DwgEntity) => a.handle)));
-    return src.filter((e) => !e.isInPaperSpace && !owned.has(e.handle) && shown(e)).flatMap(convert);
+    return src.filter((e) => !skip.has(e.handle) && !owned.has(e.handle) && shown(e)).flatMap(convert);
   };
 
   const layers = db.tables.LAYER.entries.map((l) =>
@@ -178,10 +199,21 @@ export function convertDwg(db: DwgDatabase): ImportResult {
       ltype: lineTypeOf(l.lineType),
     }),
   );
+  const records = db.tables.BLOCK_RECORD.entries;
+  // LibreDWG lists the objects of all layouts together; only the block records tell them apart.
+  const layouts = records.filter((b) => /^\*paper_space/i.test(b.name));
+  const paper = new Set(layouts.flatMap((b) => b.entities).map((e) => e.handle));
+  const objects = layouts.flatMap((b) => b.entities).filter((e) => e.type !== 'VIEWPORT').length;
   const blocks: Block[] = db.tables.BLOCK_RECORD.entries
     .filter((b) => !/^\*(model|paper)_space/i.test(b.name))
     .map((b) => ({ name: b.name, base: xy(b.basePoint), entities: list(b.entities) }));
-  const entities = list(db.entities);
+  let entities = list(db.entities, paper);
+  const current = layouts.find((b) => /^\*paper_space$/i.test(b.name));
+  // Hidden or unsupported objects also belong to the model. Attributes are listed without their insert.
+  const model = db.entities.some((e) => !paper.has(e.handle) && !['VIEWPORT', 'ATTDEF', 'ATTRIB', 'SEQEND'].includes(e.type));
+  const usePaper = !model && !!current?.entities.some((e) => e.type !== 'VIEWPORT');
+  if (usePaper) entities = list(current!.entities);
+  notes.push(...omittedNotes(records.filter((b) => b.flags & 12).map((b) => b.name), objects, usePaper));
   if (curves) notes.push(`${curves} spline(s) were converted to polylines.`);
   if (hidden) notes.push(hiddenNote(hidden));
   if (wide) notes.push(wideNote(wide));

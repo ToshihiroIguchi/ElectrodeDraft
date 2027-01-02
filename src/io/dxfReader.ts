@@ -3,7 +3,7 @@ import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
 import { TAU, norm, rad } from '../core/geom';
 import { nearestAci } from '../core/color';
-import { arrayCount, finish, hiddenNote, lineTypeOf, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 type Tag = readonly [number, string];
@@ -15,11 +15,74 @@ const CODEPAGES: Record<string, string> = {
   ANSI_1258: 'windows-1258', ANSI_874: 'windows-874',
 };
 
-/** Decode DXF bytes: UTF-8 from R2007 on, the declared code page before that. */
-export function decodeDxf(bytes: Uint8Array): string {
+const BINARY = 'AutoCAD Binary DXF';
+type Kind = 'text' | 'double' | 'int16' | 'int32' | 'int64' | 'byte' | 'chunk';
+/** Ranges of group codes (upper limits) and how binary DXF stores their values. */
+const KINDS: [number, Kind][] = [
+  [9, 'text'], [59, 'double'], [79, 'int16'], [99, 'int32'], [109, 'text'], [159, 'double'], [169, 'int64'], [179, 'int16'], [239, 'double'],
+  [289, 'int16'], [299, 'byte'], [309, 'text'], [319, 'chunk'], [369, 'text'], [389, 'int16'], [399, 'text'], [409, 'int16'], [419, 'text'],
+  [429, 'int32'], [439, 'text'], [459, 'int32'], [469, 'double'], [1003, 'text'], [1004, 'chunk'], [1009, 'text'], [1059, 'double'], [1070, 'int16'], [1071, 'int32'],
+];
+
+/** Rewrite binary DXF as ASCII DXF. Text keeps its encoding; a cut-off file ends early. */
+function binaryToAscii(bytes: Uint8Array): Uint8Array {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const encoder = new TextEncoder();
+  let out = new Uint8Array(bytes.length * 2 + 1024);
+  let size = 0;
+  const put = (part: Uint8Array): void => {
+    if (size + part.length > out.length) {
+      const larger = new Uint8Array((size + part.length) * 2);
+      larger.set(out);
+      out = larger;
+    }
+    out.set(part, size);
+    size += part.length;
+  };
+  // The signature takes 22 bytes. Up to R12 group codes have one byte, and 255 announces a longer one.
+  let at = BINARY.length + 4;
+  const short = bytes[at + 1] !== 0;
+  while (at + 2 < bytes.length) {
+    let code = short ? bytes[at]! : view.getInt16(at, true);
+    at += short ? 1 : 2;
+    if (short && code === 255) {
+      code = view.getInt16(at, true);
+      at += 2;
+    }
+    const kind = KINDS.find(([last]) => code <= last)?.[1];
+    if (code < 0 || !kind) throw new Error(`Invalid DXF: unknown group code ${code} in a binary file.`);
+    let value: Uint8Array | string;
+    if (kind === 'text') {
+      const end = bytes.indexOf(0, at);
+      if (end < 0) break;
+      value = bytes.subarray(at, end);
+      at = end + 1;
+    } else {
+      const length = { double: 8, int16: 2, int32: 4, int64: 8, byte: 1, chunk: 1 + (bytes[at] ?? 0) }[kind];
+      if (at + length > bytes.length) break;
+      // Binary chunks hold previews and foreign data, which the reader does not use.
+      value = kind === 'double' ? String(view.getFloat64(at, true))
+        : kind === 'int16' ? String(view.getInt16(at, true))
+        : kind === 'int32' ? String(view.getInt32(at, true))
+        : kind === 'int64' ? String(view.getBigInt64(at, true))
+        : kind === 'byte' ? String(bytes[at]) : '';
+      at += length;
+    }
+    put(encoder.encode(`${code}\n`));
+    put(typeof value === 'string' ? encoder.encode(value) : value);
+    put(encoder.encode('\n'));
+  }
+  return out.subarray(0, size);
+}
+
+/** Decode DXF bytes: UTF-8 from R2007 on, the declared code page before that. Accepts binary DXF. */
+export function decodeDxf(source: Uint8Array): string {
+  if (source[0] === 0xff && source[1] === 0xfe) return new TextDecoder('utf-16le').decode(source);
+  if (source[0] === 0xfe && source[1] === 0xff) return new TextDecoder('utf-16be').decode(source);
+  const binary = BINARY.split('').every((c, i) => source[i] === c.charCodeAt(0));
+  const bytes = binary ? binaryToAscii(source) : source;
   const latin = new TextDecoder('windows-1252');
   const head = latin.decode(bytes.subarray(0, 65536));
-  if (head.startsWith('AutoCAD Binary DXF')) throw new Error('Binary DXF is not supported. Save the file as ASCII DXF.');
   const version = /\$ACADVER\s+1\s+AC(\d+)/.exec(head)?.[1];
   const page = /\$DWGCODEPAGE\s+3\s+(\S+)/.exec(head)?.[1]?.toUpperCase();
   try {
@@ -33,7 +96,8 @@ export function decodeDxf(bytes: Uint8Array): string {
 function tokenize(text: string): Tag[] {
   const lines = text.split(/\r\n|\r|\n/);
   const tags: Tag[] = [];
-  for (let i = 0; i + 1 < lines.length; i += 2) {
+  const start = Math.max(0, lines.findIndex((l) => l.trim() !== ''));
+  for (let i = start; i + 1 < lines.length; i += 2) {
     const code = Number(lines[i]!.trim());
     if (!Number.isInteger(code) || lines[i]!.trim() === '') {
       if (lines.slice(i).every((l) => l.trim() === '')) break;
@@ -91,24 +155,31 @@ function records(tags: readonly Tag[]): Rec[] {
 /** Entities defined in an object coordinate system that looks from below are mirrored in X. */
 const OCS = new Set(['LWPOLYLINE', 'POLYLINE', 'CIRCLE', 'ARC', 'TEXT', 'ATTRIB', 'INSERT', 'HATCH', 'SOLID', 'TRACE']);
 
+/** Records that are not objects of their own. */
+const PARTS = new Set(['SEQEND', 'ATTRIB', 'ATTDEF', 'VERTEX', 'VIEWPORT']);
+
 class EntityReader {
   readonly skipped = new Map<string, number>();
   curves = 0;
   wide = 0;
   hidden = 0;
+  paper = 0;
   skip(type: string): void {
     this.skipped.set(type, (this.skipped.get(type) ?? 0) + 1);
   }
 
-  list(recs: readonly Rec[]): Entity[] {
+  /** Read model space objects, or with `paper` only those of the current paper space layout. */
+  list(recs: readonly Rec[], paper = false): Entity[] {
     const out: Entity[] = [];
     for (let i = 0; i < recs.length; i++) {
       const r = recs[i]!;
       if (r.type === 'SEQEND' || r.type === 'ATTDEF' || r.type === 'VIEWPORT') continue;
       const hidden = r.num(60) === 1;
-      if (r.num(67) === 1 || hidden) {
+      const inPaper = r.num(67) === 1;
+      if (inPaper !== paper || hidden) {
         // Paper space belongs to the layout, not to the plate geometry.
-        if (hidden && r.num(67) !== 1) this.hidden++;
+        if (inPaper && !paper) this.paper++;
+        else if (inPaper === paper) this.hidden++;
         if (r.type === 'INSERT' && r.num(66) === 1) while (recs[i + 1]?.type === 'ATTRIB') i++;
         if (r.type === 'POLYLINE') while (recs[i + 1]?.type === 'VERTEX') i++;
         continue;
@@ -178,7 +249,8 @@ class EntityReader {
       case 'SPLINE': {
         const ctrl = r.pts(10);
         const weights = r.nums(41);
-        const pts = ctrl.length ? splinePoints(r.num(71, 3), r.nums(40), ctrl, weights.length === ctrl.length ? weights : undefined) : r.pts(11);
+        const pts = ctrl.length ? splinePoints(r.num(71, 3), r.nums(40), ctrl, weights.length === ctrl.length ? weights : undefined)
+          : fitSplinePoints(r.pts(11), !!(r.num(70) & 1), r.has(12) ? r.pt(12) : undefined, r.has(13) ? r.pt(13) : undefined, r.num(71, 3));
         this.curves++;
         return splineEntity(common, pts);
       }
@@ -344,18 +416,27 @@ export function closeLoop(loop: Vertex[]): void {
   if (loop.length > 1 && a && b && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) loop.pop();
 }
 
+const INCOMPLETE = 'This DXF file is incomplete: it ends before the drawing objects.';
+
 export function readDxf(text: string): ImportResult {
   const tags = tokenize(text);
   const sections = new Map<string, Tag[]>();
+  const ended = tags.at(-1)?.[0] === 0 && tags.at(-1)![1].trim() === 'EOF';
+  /** Section in which the file ends although the section is not complete. */
+  let cut: string | undefined;
   for (let i = 0; i < tags.length; i++) {
     if (tags[i]![0] !== 0 || tags[i]![1].trim() !== 'SECTION' || tags[i + 1]?.[0] !== 2) continue;
     const start = i + 2;
     let end = start;
     while (end < tags.length && !(tags[end]![0] === 0 && tags[end]![1].trim() === 'ENDSEC')) end++;
-    sections.set(tags[i + 1]![1].trim().toUpperCase(), tags.slice(start, end));
+    const section = tags[i + 1]![1].trim().toUpperCase();
+    sections.set(section, tags.slice(start, end));
+    if (end >= tags.length && !ended) cut = section;
     i = end;
   }
-  if (!sections.has('ENTITIES') && !sections.has('BLOCKS')) throw new Error('This file is not a valid DXF drawing.');
+  if (!sections.has('ENTITIES') && !sections.has('BLOCKS')) throw new Error(cut ? INCOMPLETE : 'This file is not a valid DXF drawing.');
+  // The drawing objects come after the blocks, so a file that ends before them has been cut off.
+  if (!sections.has('ENTITIES') && !ended) throw new Error(INCOMPLETE);
 
   const header = new Map<string, string>();
   const h = sections.get('HEADER') ?? [];
@@ -386,6 +467,7 @@ export function readDxf(text: string): ImportResult {
   for (const r of records(sections.get('TABLES') ?? []))
     if (r.type === 'DIMSTYLE' && r.has(2)) reader.dimStyles.set(r.str(2)!.trim().toUpperCase(), { text: r.opt(140), scale: r.opt(40), factor: r.opt(144) ?? 1 });
   const blocks: Block[] = [];
+  const xrefs: string[] = [];
   const recs = records(sections.get('BLOCKS') ?? []);
   for (let i = 0; i < recs.length; i++) {
     if (recs[i]!.type !== 'BLOCK') continue;
@@ -393,11 +475,23 @@ export function readDxf(text: string): ImportResult {
     while (i < recs.length && recs[i]!.type !== 'ENDBLK') i++;
     const head = recs[start - 1]!;
     const name = decodeText(head.str(2)?.trim() ?? '');
-    if (/^\*(MODEL|PAPER)_SPACE|^\$(MODEL|PAPER)_SPACE/i.test(name)) continue;
+    if (/^[*$]PAPER_SPACE/i.test(name)) reader.paper += recs.slice(start, i).filter((r) => !PARTS.has(r.type)).length;
+    if (/^[*$](MODEL|PAPER)_SPACE/i.test(name)) continue;
+    if (head.num(70) & 12) xrefs.push(name);
     blocks.push({ name, base: head.pt(10), entities: reader.list(recs.slice(start, i)) });
   }
-  const entities = reader.list(records(sections.get('ENTITIES') ?? []));
+  const objects = records(sections.get('ENTITIES') ?? []);
+  // The last object of a cut-off file may lack values, which would be read as zero.
+  if (cut === 'ENTITIES') objects.pop();
+  let entities = reader.list(objects);
+  // Hidden or unsupported objects also belong to the model.
+  const own = objects.filter((r) => !PARTS.has(r.type) && r.type !== 'EOF');
+  const usePaper = own.length > 0 && own.every((r) => r.num(67) === 1);
+  if (usePaper) entities = reader.list(objects, true);
+  if (cut === 'ENTITIES' && !entities.length) throw new Error(INCOMPLETE);
   const notes: string[] = [];
+  if (cut === 'ENTITIES') notes.push('Warning: this DXF file is incomplete. Objects at its end are missing.');
+  notes.push(...omittedNotes(xrefs, reader.paper, usePaper));
   if (reader.curves) notes.push(`${reader.curves} spline(s) were converted to polylines.`);
   if (reader.hidden) notes.push(hiddenNote(reader.hidden));
   if (reader.wide) notes.push(wideNote(reader.wide));

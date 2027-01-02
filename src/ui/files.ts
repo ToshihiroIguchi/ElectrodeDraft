@@ -28,8 +28,10 @@ export async function readFile(file: File): Promise<ImportResult> {
     const [{ loadDwgLibrary }, { readDwg }] = await Promise.all([import('../io/dwgLibrary'), import('../io/dwg')]);
     return readDwg(await loadDwgLibrary(), buffer);
   }
-  if (/\.dwg$/i.test(file.name)) throw new Error('This file is not a DWG drawing.');
-  return readDxf(decodeDxf(new Uint8Array(buffer)));
+  const text = decodeDxf(new Uint8Array(buffer));
+  // Some programs save DXF under the name of a DWG file.
+  if (/\.dwg$/i.test(file.name) && !/^\s*(0|999)\s*[\r\n]/.test(text)) throw new Error('This file is not a DWG drawing.');
+  return readDxf(text);
 }
 export const stem = (name: string): string => name.replace(/\.[^.]+$/, '') || 'untitled';
 

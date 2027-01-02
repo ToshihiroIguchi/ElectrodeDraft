@@ -29,8 +29,8 @@ ElectrodeDraft is a static web page. There is no server part, and drawings never
 
 | Format | Read | Write |
 | --- | --- | --- |
-| DXF (ASCII) | R12 and later, including Shift_JIS files | R2000 and R12 |
-| DWG | Yes, through LibreDWG | No |
+| DXF | ASCII and binary, R12 and later, including Shift_JIS files | R2000 and R12 (ASCII) |
+| DWG | R11 to 2018, through LibreDWG | No |
 | PDF | No | Drawing sheet with title block, or 1:1 artwork film (positive, negative, mirrored) |
 
 **Drawing**: lines, polylines, rectangles, circles, arcs, text, dimensions, move, copy, rotate,
@@ -92,7 +92,11 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
   with ezdxf, but it has not been tested with every CAD or CAM system.
 - On import, splines become polylines, line types are kept per layer only, and polylines with a
   width become centre lines. The import notes list splines, wide polylines and skipped objects.
-- Paper space layouts are ignored.
+- Paper space layouts and external references are not imported, and the import notes name them. If
+  model space is empty, the current layout is imported instead.
+- Splines stored with fit points only are interpolated, so they can differ slightly from the source
+  program.
+- Damaged or incomplete files are rejected, or opened with a warning if objects could be read.
 - Japanese text in PDFs uses a standard font that is not embedded, so the viewer supplies it.
 - Bias, unite, subtract and cells replace arcs by polygons with a tolerance of 0.05 µm.
 - The browser saves the drawing automatically and restores it on the next visit, without the undo

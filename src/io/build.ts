@@ -9,11 +9,14 @@ export interface ImportResult {
   notes: string[];
 }
 
-/** Millimetres per drawing unit for $INSUNITS; undefined when the file does not say. */
+/** Millimetres per drawing unit for $INSUNITS; undefined when the file does not say or the code is unknown. */
 export function unitScale(insunits: number | undefined): number | undefined {
   return (
     {
-      1: 25.4, 2: 304.8, 4: 1, 5: 10, 6: 1000, 8: 2.54e-5, 9: 0.0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100,
+      1: 25.4, 2: 304.8, 3: 1_609_344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 2.54e-5, 9: 0.0254, 10: 914.4,
+      11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100, 15: 1e4, 16: 1e5,
+      // US survey units: 1 foot = 1200/3937 m.
+      21: 1.2e6 / 3937, 22: 1e5 / 3937, 23: 3.6e6 / 3937, 24: 6.336e9 / 3937,
     } as Record<number, number>
   )[insunits ?? 0];
 }
@@ -56,6 +59,69 @@ export function splinePoints(degree: number, knots: readonly number[], ctrl: rea
   return out;
 }
 
+/**
+ * Cubic spline through fit points, for files that store no control points. Like in the usual CAD
+ * programs the parameter is the chord length; ends without a tangent have no curvature. A spline
+ * of degree 1 consists of straight lines.
+ */
+export function fitSplinePoints(fit: readonly Pt[], closed = false, start?: Pt, end?: Pt, degree = 3): Pt[] {
+  let p = fit.filter((q, i) => !i || dist(q, fit[i - 1]!) > 0).map((q) => ({ x: q.x, y: q.y }));
+  if (closed && p.length > 1 && dist(p[0]!, p.at(-1)!) === 0) p.pop();
+  if (p.length < 3) return p;
+  if (degree === 1) return closed ? [...p, p[0]!] : p;
+  let from = 0;
+  let to = p.length - 1;
+  if (closed) {
+    // Repeat the loop on both sides: the influence of the far ends fades out within a few points.
+    const n = p.length;
+    from = 24;
+    to = from + n;
+    const loop = p;
+    p = Array.from({ length: n + 49 }, (_, i) => loop[(((i - from) % n) + n) % n]!);
+  }
+  const last = p.length - 1;
+  const h = Array.from({ length: last }, (_, i) => dist(p[i]!, p[i + 1]!));
+  const unit = (t: Pt | undefined): Pt | null => {
+    const l = t ? Math.hypot(t.x, t.y) : 0;
+    return t && l > 0 && !closed ? { x: t.x / l, y: t.y / l } : null;
+  };
+  const t0 = unit(start);
+  const t1 = unit(end);
+  const slope = (i: number, k: 'x' | 'y'): number => (p[i + 1]![k] - p[i]![k]) / h[i]!;
+  /** Derivatives at the points: a tridiagonal system, solved by elimination. */
+  const solve = (k: 'x' | 'y'): number[] => {
+    const c: number[] = [];
+    const d: number[] = [];
+    for (let i = 0; i <= last; i++) {
+      let [lower, diag, upper, right] = [0, 1, 0, 0];
+      if (i === 0) [diag, upper, right] = t0 ? [1, 0, t0[k]] : [2, 1, 3 * slope(0, k)];
+      else if (i === last) [lower, diag, right] = t1 ? [0, 1, t1[k]] : [1, 2, 3 * slope(last - 1, k)];
+      else {
+        const [a, b] = [h[i - 1]!, h[i]!];
+        [lower, diag, upper, right] = [b, 2 * (a + b), a, 3 * (b * slope(i - 1, k) + a * slope(i, k))];
+      }
+      const m = diag - lower * (c[i - 1] ?? 0);
+      c.push(upper / m);
+      d.push((right - lower * (d[i - 1] ?? 0)) / m);
+    }
+    for (let i = last - 1; i >= 0; i--) d[i]! -= c[i]! * d[i + 1]!;
+    return d;
+  };
+  const dx = solve('x');
+  const dy = solve('y');
+  const steps = 24;
+  const out: Pt[] = [p[from]!];
+  for (let i = from; i < to; i++)
+    for (let s = 1; s <= steps; s++) {
+      const u = s / steps;
+      const at = (a: number, b: number, da: number, db: number): number =>
+        a * (1 + 2 * u) * (1 - u) ** 2 + b * u * u * (3 - 2 * u) + h[i]! * u * (1 - u) * (da * (1 - u) - db * u);
+      const [a, b] = [p[i]!, p[i + 1]!];
+      out.push(s === steps ? b : { x: at(a.x, b.x, dx[i]!, dx[i + 1]!), y: at(a.y, b.y, dy[i]!, dy[i + 1]!) });
+    }
+  return out;
+}
+
 /** Turn a spline into a polyline entity; ends that meet make a closed shape. */
 export function splineEntity(common: { layer: string; color?: number }, pts: Pt[]): Entity | null {
   if (pts.length < 2) return null;
@@ -83,7 +149,8 @@ export function finish(
   notes: string[],
 ): ImportResult {
   const scale = unitScale(insunits);
-  if (scale === undefined) notes.push('The file does not state its unit; millimetres were assumed.');
+  if (scale === undefined)
+    notes.push(insunits ? `Warning: the unit of the file (code ${insunits}) is not supported; millimetres were assumed.` : 'The file does not state its unit; millimetres were assumed.');
   else if (scale !== 1) notes.push(`Converted to millimetres (1 file unit = ${scale} mm).`);
   const k = scale ?? 1;
   const map: Record<string, Block> = Object.create(null) as Record<string, Block>;
@@ -91,8 +158,12 @@ export function finish(
 
   // Names are case-insensitive in DXF, so point references at the defined spelling.
   const blockNames = new Map(blocks.map((b) => [b.name.toUpperCase(), b.name]));
-  const layerList = layers.length ? [...layers] : [];
-  const layerNames = new Map(layerList.map((l) => [l.name.toUpperCase(), l.name]));
+  // Some old files define a layer twice. The first definition counts.
+  const layerNames = new Map<string, string>();
+  const layerList = layers.filter((l) => {
+    const key = l.name.toUpperCase();
+    return !layerNames.has(key) && layerNames.set(key, l.name);
+  });
   let missing = 0;
   const fix = (list: Entity[]): Entity[] =>
     list.flatMap((e): Entity[] => {
@@ -158,7 +229,17 @@ export function finish(
 
   if (skipped.size)
     notes.push('Not supported and skipped: ' + [...skipped].map(([t, n]) => `${t} (${n})`).join(', ') + '.');
+  if (!top.length) notes.push('The drawing area is empty: the file has no supported objects in model space.');
   return { doc: { ...newDoc(), layers: layerList, blocks: kept, entities: top }, notes };
+}
+
+/** Notes about parts of a drawing that are deliberately not imported. */
+export function omittedNotes(xrefs: readonly string[], paper: number, usePaper: boolean): string[] {
+  const notes: string[] = [];
+  if (xrefs.length) notes.push(`Warning: external reference(s) are not part of the file and are missing: ${xrefs.join(', ')}. Bind them in the source program.`);
+  if (usePaper) notes.push('Model space is empty, so the objects of the current paper space layout were imported instead.');
+  else if (paper) notes.push(`${paper} object(s) in paper space layouts were left out.`);
+  return notes;
 }
 
 export const hiddenNote = (n: number): string => `${n} hidden object(s) were left out.`;
