@@ -176,9 +176,25 @@ function bar(host: HTMLElement, names: string[], icons: boolean): void {
     host.append(b);
   }
 }
-bar($('files'), ['new', 'open', 'import', '|', 'save', 'saveR12', 'pdf', '|', 'undo', 'redo', 'zoom', '|', 'about'], false);
-bar($('pattern'), ['electrode', 'step', 'cylinder', '|', 'cells', 'bias', 'compensate', '|', 'shift', 'report'], false);
+const patternMenu = $('pattern');
+const patternButton = el('button', { type: 'button', class: 'menu' }, 'Pattern');
+patternButton.popoverTargetElement = patternMenu;
+bar($('files'), ['new', 'open', 'import', '|', 'save', 'saveR12', 'pdf', '|'], false);
+$('files').append(patternButton);
+bar($('files'), ['|', 'undo', 'redo', 'zoom', '|', 'about'], false);
+bar(patternMenu, ['electrode', 'step', 'cylinder', '|', 'cells', 'bias', 'compensate', '|', 'shift', 'report'], false);
 bar($('tools'), ['line', 'polyline', 'rect', 'circle', 'arc', 'text', 'dim', 'measure', '|', 'move', 'copy', 'rotate', 'scale', 'mirror', 'delete', '|', 'block', 'explode', 'unite', 'subtract'], true);
+patternMenu.addEventListener('beforetoggle', (e) => {
+  if (e.newState !== 'open') return;
+  const r = patternButton.getBoundingClientRect();
+  patternMenu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - 190))}px`;
+  patternMenu.style.top = `${r.bottom + 2}px`;
+  patternMenu.style.maxHeight = `${innerHeight - r.bottom - 6}px`;
+});
+// Close before the command runs, so that focus does not leave the dialog it opens.
+patternMenu.addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('button')) patternMenu.hidePopover();
+}, true);
 
 // ---- status bar and command line ---------------------------------------------
 const input = $<HTMLInputElement>('command');
@@ -197,6 +213,7 @@ canvas.onTool = (name) => {
   for (const [n, b] of buttons) b.classList.toggle('active', n === name);
 };
 function submit(): void {
+  patternMenu.hidePopover();
   const text = input.value.trim();
   input.value = '';
   if (!text) {
@@ -256,6 +273,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (typing) return;
   if (e.key === 'Escape') {
+    if (patternMenu.matches(':popover-open')) return; // The browser closes the menu.
     input.value = '';
     if (canvas.busy) canvas.cancel();
     else if (store.selection.size) {
@@ -270,8 +288,10 @@ document.addEventListener('keydown', (e) => {
   } else if ((e.key === 'Delete' || e.key === 'Backspace') && empty) {
     if (e.key === 'Delete') run(remove);
   } else if (e.key === 'Home' && empty) run(() => canvas.zoomExtents());
-  else if (e.key.length === 1 && e.key !== ' ' && !e.altKey && target !== input) input.focus();
-  else if (e.key === ' ' && target !== input && target.tagName !== 'BUTTON') {
+  else if (e.key.length === 1 && e.key !== ' ' && !e.altKey && target !== input) {
+    patternMenu.hidePopover();
+    input.focus();
+  } else if (e.key === ' ' && target !== input && target.tagName !== 'BUTTON') {
     e.preventDefault();
     submit();
   }
@@ -296,7 +316,7 @@ function render(): void {
   if (store.space !== null) $('space-name').replaceChildren(...rich(`Editing block "${keep(store.space)}" (${spaceEntities(store.doc, store.space).length} objects). Changes apply to every copy.`));
   buttons.get('undo')!.disabled = !store.canUndo;
   buttons.get('redo')!.disabled = !store.canRedo;
-  buttons.get('shift')!.classList.toggle('active', store.ghost !== null);
+  for (const b of [buttons.get('shift')!, patternButton]) b.classList.toggle('active', store.ghost !== null);
   $('ghost').hidden = store.ghost === null;
   $('selection').textContent = store.selection.size ? `${store.selection.size} selected` : '';
   canvas.redraw();
