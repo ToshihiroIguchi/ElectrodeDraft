@@ -1,8 +1,7 @@
 # ElectrodeDraft
 
-A browser-based 2D CAD for the printing plates of multilayer electronic components such as MLCCs
-and multilayer inductors. It covers screen plate drawings and gravure plate drawings for internal
-electrode patterns.
+A browser-based 2D CAD for the printing patterns of multilayer electronic components such as MLCCs
+and multilayer inductors. It covers internal electrode patterns for screen and gravure printing.
 
 ElectrodeDraft is a static web page. A web server only delivers the page: drawings are processed in
 the browser and never leave your computer, also when the page comes from another computer.
@@ -19,10 +18,8 @@ the browser and never leave your computer, also when the page comes from another
 - Layer shift preview of the next sheet in the stack
 - Report of quantity, printed area and coverage
 
-**Plates**
+**Gravure**
 
-- Screen plate: frame, print area, alignment marks, mesh opening calculation, specification list
-- Gravure plate: developed cylinder, register marks, specification list
 - Cylinder layout whose pitch always closes at the seam
 - Gravure cells (square, hexagon, stripe) with wall width, angle and outline wall
 
@@ -180,9 +177,8 @@ To publish on GitHub Pages, set *Settings > Pages > Source* to *GitHub Actions* 
 
 1. **Electrode**: enter the size. The electrode becomes a block.
 2. **Step & Repeat** for a screen plate, or **Cylinder Layout** for a gravure plate.
-3. **Screen Plate** or **Gravure Plate**: add frame, marks and specifications.
-4. Optional: **Line Width Bias**, **Compensation**, **Gravure Cells**.
-5. **Report** to check quantity and printed area, then **Save DXF** or **Export PDF**.
+3. Optional: **Line Width Bias**, **Compensation**, **Gravure Cells**.
+4. **Report** to check quantity and printed area, then **Save DXF** or **Export PDF**.
 
 To start from an existing drawing, use **Import as block** and repeat that block.
 
@@ -211,7 +207,6 @@ Commands can be typed, for example `L`, `PL`, `REC`, `C`, `CO`, `AR`. Tooltips s
   A solid hatch is always filled, also when an outline is drawn around it.
 - The film output contains only closed outlines and text on layers with **Fill**. The export dialog lists
   the layers it prints and everything it leaves out.
-- The screen plate is drawn as seen from the print side.
 
 ## Limitations
 
@@ -251,12 +246,12 @@ copy, and CI fails if it does not match.
 | Folder | Content |
 | --- | --- |
 | `src/core` | Immutable document model and geometry |
-| `src/pattern` | Electrodes, arrays, plates, polygons, gravure cells |
+| `src/pattern` | Electrodes, arrays, polygons, gravure cells |
 | `src/io` | DXF, DWG and PDF |
 | `src/ui` | Canvas, tools, panels and dialogs |
 
 The application is purpose-built instead of forked from a general CAD program. This keeps linked
-arrays and plate data at the centre of the model, and the code small enough to maintain.
+arrays and electrode patterns at the centre of the model, and the code small enough to maintain.
 
 ## License
 

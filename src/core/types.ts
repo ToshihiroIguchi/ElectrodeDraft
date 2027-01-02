@@ -13,8 +13,6 @@ export interface Common {
   layer: string;
   /** AutoCAD Color Index; undefined means "by layer". */
   color?: number;
-  /** Made by the plate tools, and replaced when the plate is generated again. */
-  plate?: boolean;
 }
 
 export interface LineEntity extends Common {

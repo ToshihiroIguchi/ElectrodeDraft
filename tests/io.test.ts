@@ -199,12 +199,6 @@ describe('foreign drawings', () => {
     expect(wrapText('電極の位置を確認する', 2, 8)).toContain('\n');
     expect(wrapText('no frame width', 2, 0)).toBe('no frame width');
   });
-  it('remembers plate parts', () => {
-    const marked: Doc = { ...doc, entities: shapes.map((e) => ({ ...e, plate: true })) };
-    const r = readDxf(writeDxf(marked)).doc.entities;
-    for (const t of ['line', 'polyline', 'text', 'hatch', 'dim']) expect(r.filter((e) => e.type === t).every((e) => e.plate)).toBe(true);
-    expect(readDxf(writeDxf(doc)).doc.entities.some((e) => e.plate)).toBe(false);
-  });
 });
 
 it('reads native DWG flags, attributes, frames and dimension factors', async () => {

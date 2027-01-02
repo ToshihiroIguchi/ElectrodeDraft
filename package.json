@@ -1,7 +1,7 @@
 {
   "name": "electrodedraft",
   "version": "0.1.0",
-  "description": "Browser-based 2D CAD for screen and gravure printing plates of multilayer electronic components",
+  "description": "Browser-based 2D CAD for electrode printing patterns of multilayer electronic components",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",

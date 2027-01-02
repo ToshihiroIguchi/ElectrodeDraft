@@ -3,8 +3,7 @@ import type { Box, Doc, Entity } from '../src/core/types';
 import { bounds, extents, flatten } from '../src/core/entity';
 import { MAX_COUNT, defineBlock, explode, newDoc } from '../src/core/doc';
 import { makeElectrode, type ElectrodeParams } from '../src/pattern/electrode';
-import { arraySize, fitCounts, stepRepeat, type StepParams } from '../src/pattern/step';
-import { gravurePlate, meshOpening, screenPlate, seamlessPitch } from '../src/pattern/plates';
+import { arraySize, fitCounts, seamlessPitch, stepRepeat, type StepParams } from '../src/pattern/step';
 import { area, offsetShapes, printedArea, region, subtract, toEntities, unite } from '../src/pattern/polygon';
 import { cellSource, gravureCells } from '../src/pattern/cells';
 
@@ -108,34 +107,10 @@ describe('step and repeat', () => {
   });
 });
 
-describe('plates', () => {
+describe('cylinder layout', () => {
   it('closes the cylinder pattern at the seam', () => {
     expect(seamlessPitch(400, 420, false) * 420).toBeCloseTo(400, 9);
     expect(() => seamlessPitch(400, 421, true)).toThrow(/even number/);
-  });
-  it('computes the mesh opening', () => {
-    const o = meshOpening(400, 18);
-    expect(o.opening).toBeCloseTo(45.5, 9);
-    expect(o.ratio).toBeCloseTo((45.5 / 63.5) ** 2, 9);
-  });
-  const marks = { markSize: 3, markLine: 0.2, markOffset: 5 };
-  const screen = { title: 'S', frameW: 320, frameH: 300, barWidth: 25, printW: 150, printH: 140, mesh: 400, wire: 18, emulsion: 5, biasAngle: 22.5, tension: '', ...marks };
-  it('draws and validates a screen plate', () => {
-    const e = screenPlate(screen);
-    const frame = extents(newDoc(), e.filter((x) => x.layer === 'FRAME'));
-    expect([frame.x1 - frame.x0, frame.y1 - frame.y0]).toEqual([320, 300]);
-    expect(e.filter((x) => x.layer === 'MARKS')).toHaveLength(4);
-    expect(() => screenPlate({ ...screen, printW: 290 })).toThrow(/larger than the frame/);
-    expect(() => screenPlate({ ...screen, wire: 80 })).toThrow(/thicker/);
-    // Opening 270 mm: the area fits, but marks at 137.5 mm would sit on the frame.
-    expect(() => screenPlate({ ...screen, printW: 265 })).toThrow(/marks do not fit/);
-    expect(screenPlate({ ...screen, printW: 265, markSize: 0 }).length).toBeGreaterThan(0);
-  });
-  it('draws and validates a gravure plate', () => {
-    const g = { title: 'G', circumference: 400, faceWidth: 300, printWidth: 200, cellDepth: 20, cellPitch: 100, wall: 15, method: '', plating: '', ...marks };
-    expect(gravurePlate(g).some((x) => x.type === 'text' && x.text.includes('127.324'))).toBe(true);
-    expect(() => gravurePlate({ ...g, printWidth: 301 })).toThrow();
-    expect(() => gravurePlate({ ...g, printWidth: 295 })).toThrow(/marks/);
   });
 });
 

@@ -205,13 +205,11 @@ class EntityReader {
     return out;
   }
 
-  private common(r: Rec): { layer: string; color?: number; plate?: boolean } {
+  private common(r: Rec): { layer: string; color?: number } {
     const rgb = r.opt(420);
     const aci = r.num(62, 256);
     const color = rgb !== undefined ? nearestAci(rgb) : aci > 0 && aci < 256 ? aci : undefined;
-    const own = r.tags.findIndex((t) => t[0] === 1001 && t[1].trim() === 'ELECTRODEDRAFT');
-    const plate = own >= 0 && r.tags[own + 1]?.[1].trim() === 'PLATE';
-    return { layer: decodeText(r.str(8)?.trim() || '0'), ...(color === undefined ? {} : { color }), ...(plate ? { plate } : {}) };
+    return { layer: decodeText(r.str(8)?.trim() || '0'), ...(color === undefined ? {} : { color }) };
   }
 
   /** Binary models by the handle of their object. From R2013 on they have their own section. */
