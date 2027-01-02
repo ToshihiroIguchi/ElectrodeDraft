@@ -2,6 +2,7 @@ import type { Box, Entity, InsertEntity, Pt } from '../core/types';
 import { blockBounds, bounds, extents, isClosedShape } from '../core/entity';
 import { blockUses, countInstances, defineBlock, ensureLayers, makeInsert, touchesLayer, transformAll } from '../core/doc';
 import { boxesTouch, fmt, isEmpty, rad, scaling } from '../core/geom';
+import { keep } from '../core/text';
 import { makeElectrode, type ElectrodeParams } from '../pattern/electrode';
 import { arraySize, fitCounts, stepRepeat, type StepParams } from '../pattern/step';
 import { gravurePlate, meshOpening, screenPlate, seamlessPitch, type GravureParams, type ScreenParams } from '../pattern/plates';
@@ -33,7 +34,7 @@ function patternSource(store: Store): Source {
   const names = Object.keys(store.doc.blocks).filter(
     (n) => store.doc.blocks[n]!.entities.length && (store.space === null || !blockUses(store.doc, n, store.space)),
   );
-  const options: [string, string][] = names.map((n) => [n, `Block: ${n}`]);
+  const options: [string, string][] = names.map((n) => [n, `Block: ${keep(n)}`]);
   if (selected.length && !single) options.unshift([SELECTION, `Selected objects (${selected.length}) as new block`]);
   if (!options.length) throw new Error('Draw or select a pattern first, for example with "Electrode".');
   const rel = (b: Box, o: Pt): Box => ({ x0: b.x0 - o.x, y0: b.y0 - o.y, x1: b.x1 - o.x, y1: b.y1 - o.y });
@@ -283,10 +284,10 @@ function shapeTarget(store: Store): ShapeTarget {
     const name = (selected[0] as InsertEntity).block;
     const block = store.doc.blocks[name]!;
     const shapes = block.entities.filter(isClosedShape);
-    if (!shapes.length) throw new Error(`Block "${name}" has no closed outline of its own. Edit the nested block instead.`);
+    if (!shapes.length) throw new Error(`Block "${keep(name)}" has no closed outline of its own. Edit the nested block instead.`);
     return {
       entities: shapes,
-      label: `Applies to block "${name}" and therefore to all of its copies.`,
+      label: `Applies to block "${keep(name)}" and therefore to all of its copies.`,
       apply: (result) => {
         const drop = new Set(shapes);
         const entities = [...block.entities.filter((e) => !drop.has(e)), ...result];
@@ -442,12 +443,12 @@ export function reportDialog(store: Store): void {
   const filled = store.doc.layers.filter((l) => l.fill).map((l) => l.name);
   const rows = [...areas].map(([layer, r]) => {
     const b = extents(filterDoc({ ...store.doc, entities: store.entities }, () => true, (l) => l.name === layer));
-    const size = isEmpty(b) ? '-' : `${fmt(b.x1 - b.x0, 4)} x ${fmt(b.y1 - b.y0, 4)}`;
+    const size = isEmpty(b) ? '-' : keep(`${fmt(b.x1 - b.x0, 4)} x ${fmt(b.y1 - b.y0, 4)}`);
     const cover = isEmpty(b) || !(b.x1 - b.x0) || !(b.y1 - b.y0) ? '-' : `${fmt((100 * r.area) / ((b.x1 - b.x0) * (b.y1 - b.y0)), 2)} %`;
-    return [layer, r.shapes.toLocaleString('en-US'), fmt(r.area, 4), size, cover];
+    return [keep(layer), r.shapes.toLocaleString('en-US'), fmt(r.area, 4), size, cover];
   });
-  const counts = store.space === null ? [...countInstances(store.doc)].map(([n, c]) => `${n}: ${c.toLocaleString('en-US')}`).join(', ') : '';
-  if (!rows.length) throw new Error(`No closed shapes on filled layers (${filled.join(', ') || 'none'}).`);
+  const counts = store.space === null ? [...countInstances(store.doc)].map(([n, c]) => `${keep(n)}: ${c.toLocaleString('en-US')}`).join(', ') : '';
+  if (!rows.length) throw new Error(`No closed shapes on filled layers (${filled.map(keep).join(', ') || 'none'}).`);
   openTable(
     'Pattern Report',
     ['Layer', 'Closed shapes', 'Printed area (mm²)', 'Extents (mm)', 'Coverage'],

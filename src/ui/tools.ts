@@ -2,6 +2,7 @@ import type { Entity, Pt } from '../core/types';
 import { extents, transform } from '../core/entity';
 import { deg, dist, fmt, mid, mirroring, norm, rad, rotation, scaling, sub, translation, type Mat } from '../core/geom';
 import { transformAll } from '../core/doc';
+import { keep } from '../core/text';
 import { rectangle } from '../pattern/plates';
 import type { Store } from './store';
 import { openForm } from './dialog';
@@ -236,7 +237,7 @@ function* measure(c: ToolContext): Tool {
   if (!a) return;
   const b = yield* point('Measure: second point', a, (p) => [{ type: 'dim', layer: 'NOTES', p1: a, p2: p, at: p, angle: Math.atan2(p.y - a.y, p.x - a.x), h: Math.max(dist(a, p) / 15, 1e-6) }]);
   if (!b) return;
-  c.status(`Distance ${fmt(dist(a, b), 5)} mm   dX ${fmt(b.x - a.x, 5)}   dY ${fmt(b.y - a.y, 5)}   angle ${fmt(deg(norm(Math.atan2(b.y - a.y, b.x - a.x))), 4)} deg`);
+  c.status(`Distance ${keep(`${fmt(dist(a, b), 5)} mm   dX ${fmt(b.x - a.x, 5)}   dY ${fmt(b.y - a.y, 5)}`)}   angle ${fmt(deg(norm(Math.atan2(b.y - a.y, b.x - a.x))), 4)} deg`);
 }
 function* paste(c: ToolContext, items: Entity[]): Tool {
   const b = extents(c.store.doc, items);

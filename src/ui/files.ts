@@ -1,6 +1,7 @@
 import type { Doc } from '../core/types';
 import { extents } from '../core/entity';
 import { fmt, isEmpty } from '../core/geom';
+import { keep } from '../core/text';
 import { importAsBlock, makeInsert } from '../core/doc';
 import { decodeDxf, readDxf } from '../io/dxfReader';
 import { writeDxf, type DxfVersion } from '../io/dxfWriter';
@@ -47,7 +48,7 @@ export function confirmUnit(r: ImportResult, name: string, load: (r: ImportResul
   const stated = units.find(([mm]) => mm === r.unit)?.[1].toLowerCase();
   openForm({
     title: 'Drawing Unit',
-    intro: `${name} ${stated ? `states its unit as ${stated}, but some programs write a wrong one` : 'does not state its unit'}. Check the size below.`,
+    intro: `${keep(name)} ${stated ? `states its unit as ${stated}, but some programs write a wrong one` : 'does not state its unit'}. Check the size below.`,
     fields: [{ key: 'unit', label: 'Unit of the file', type: 'select', value: String(now), options: units.map(([mm, label]) => [String(mm), label]) }],
     summary: (v) => {
       const k = Number(v['unit']) / now;
@@ -64,7 +65,7 @@ export function importBlock(store: Store, canvas: CanvasView, src: Doc, name: st
   if (isEmpty(b)) throw new Error('The file contains no usable geometry.');
   const r = importAsBlock(store.doc, src, name, { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 });
   store.commit(r.doc);
-  canvas.start('place', placeTool((p) => makeInsert(r.name, p, { layer: store.layer }), `Insert "${r.name}"`));
+  canvas.start('place', placeTool((p) => makeInsert(r.name, p, { layer: store.layer }), `Insert "${keep(r.name)}"`));
 }
 
 export function saveDxf(store: Store, version: DxfVersion): void {
@@ -143,8 +144,8 @@ export function pdfDialog(store: Store): void {
       let film = '';
       if (o.artworkOnly) {
         const c = filmContent(store.doc);
-        film = `\nPrinted layers: ${c.printed.join(', ')}.`;
-        if (c.omitted.length) film += `\nLeft out because "Fill" is off: ${c.omitted.join(', ')}.`;
+        film = `\nPrinted layers: ${c.printed.map(keep).join(', ')}.`;
+        if (c.omitted.length) film += `\nLeft out because "Fill" is off: ${c.omitted.map(keep).join(', ')}.`;
         if (c.open) film += `\nWarning: ${c.open} open object(s) on printed layers are left out. Only closed outlines and text are printed.`;
       }
       return `Page ${fmt(o.pageW, 2)} x ${fmt(o.pageH, 2)} mm (limit ${Math.floor(MAX_PAGE)} mm), scale ${scaleLabel(l.scale)}.${film}`;
