@@ -1,5 +1,6 @@
 import type { Block, Doc, Entity, InsertEntity, Layer, LineType, Pt } from './types';
 import { cellMatrix, effectiveLayer, dimGeometry, transform } from './entity';
+import { keep } from './text';
 
 export const makeLayer = (name: string, patch: Partial<Layer> = {}): Layer => ({
   name,
@@ -153,7 +154,7 @@ export function transformAll(entities: readonly Entity[], m: Parameters<typeof t
     const t = transform(e, m);
     if (!t)
       throw new Error(
-        `Block "${(e as InsertEntity).block}" is rotated, so a different X and Y scale would distort it. Explode it first.`,
+        `Block "${keep((e as InsertEntity).block)}" is rotated, so a different X and Y scale would distort it. Explode it first.`,
       );
     return t;
   });

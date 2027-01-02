@@ -1,3 +1,5 @@
+import { parts } from '../core/text';
+
 export type Value = string | number | boolean;
 export type Values = Record<string, Value>;
 
@@ -39,6 +41,13 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   node.append(...children);
   return node;
 }
+/** Text for the screen: parts marked with `keep` are shielded from page translators. */
+export const rich = (text: string): (Node | string)[] => parts(text).map((p) => (p.kept ? el('span', { translate: false }, p.text) : p.text));
+/** An option holds plain text only, so one that contains a name is shielded as a whole. */
+export function option(value: string, label: string): HTMLOptionElement {
+  const p = parts(label);
+  return el('option', { value, translate: !p.some((x) => x.kept) }, p.map((x) => x.text).join(''));
+}
 export const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const memory = new Map<string, { values: Values; subject?: number }>();
@@ -64,7 +73,7 @@ export function openForm(spec: FormSpec): void {
     const initial = (f.own && last?.subject !== spec.subject ? undefined : last?.values[f.key]) ?? f.value ?? '';
     let input: HTMLInputElement | HTMLSelectElement;
     if (f.type === 'select') {
-      input = el('select', { id: `${id}-${f.key}` }, ...f.options!.map(([v, t]) => el('option', { value: v }, t)));
+      input = el('select', { id: `${id}-${f.key}` }, ...f.options!.map(([v, t]) => option(v, t)));
       input.value = f.options!.some(([v]) => v === initial) ? String(initial) : String(f.value ?? f.options![0]?.[0] ?? '');
     } else if (f.type === 'check') {
       input = el('input', { id: `${id}-${f.key}`, type: 'checkbox', checked: Boolean(initial) });
@@ -76,7 +85,7 @@ export function openForm(spec: FormSpec): void {
       }
     }
     const label = el('label', { htmlFor: input.id }, f.label);
-    const cell = el('span', { class: 'cell' }, input, ...(f.unit ? [el('span', { class: 'unit' }, f.unit)] : []));
+    const cell = el('span', { class: 'cell' }, input, ...(f.unit ? [el('span', { class: 'unit', translate: false }, f.unit)] : []));
     const row = el('div', { class: `row ${f.type}` }, label, cell, ...(f.hint ? [el('small', {}, f.hint)] : []));
     rows.push({ field: f, row, input });
   }
@@ -107,9 +116,9 @@ export function openForm(spec: FormSpec): void {
     submit.disabled = false;
     try {
       check(v);
-      summary.textContent = spec.summary?.(v) ?? '';
+      summary.replaceChildren(...rich(spec.summary?.(v) ?? ''));
     } catch (e) {
-      problem.textContent = message(e);
+      problem.replaceChildren(...rich(message(e)));
       submit.disabled = true;
     }
   };
@@ -117,7 +126,7 @@ export function openForm(spec: FormSpec): void {
   cancel.onclick = () => dialog.close();
   form.append(
     el('h2', {}, spec.title),
-    ...(spec.intro ? [el('p', { class: 'intro' }, spec.intro)] : []),
+    ...(spec.intro ? [el('p', { class: 'intro' }, ...rich(spec.intro))] : []),
     el('div', { class: 'fields' }, ...rows.map((r) => r.row)),
     summary,
     problem,
@@ -134,7 +143,7 @@ export function openForm(spec: FormSpec): void {
       if (spec.remember) memory.set(spec.title, { values: v, subject: spec.subject });
       dialog.close();
     } catch (e) {
-      problem.textContent = message(e);
+      problem.replaceChildren(...rich(message(e)));
       submit.disabled = false;
     }
   };
@@ -154,14 +163,14 @@ export function openTable(title: string, head: string[], rows: string[][], note 
   const dialog = el(
     'dialog',
     { class: 'form wide' },
-    el('h2', {}, title),
+    el('h2', {}, ...rich(title)),
     el(
       'table',
       {},
       el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
-      el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', {}, c))))),
+      el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', {}, ...rich(c)))))),
     ),
-    ...(note ? [el('p', { class: 'intro' }, note)] : []),
+    ...(note ? [el('p', { class: 'intro' }, ...rich(note))] : []),
     el('div', { class: 'actions' }, close),
   );
   close.onclick = () => dialog.close();

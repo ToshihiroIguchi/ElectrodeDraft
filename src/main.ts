@@ -2,11 +2,12 @@ import './ui/style.css';
 import type { Doc, Entity } from './core/types';
 import { adopt, blockUses, explode, newDoc, spaceEntities } from './core/doc';
 import { fmt } from './core/geom';
+import { keep } from './core/text';
 import { Store } from './ui/store';
 import { Session } from './ui/session';
 import { CanvasView } from './ui/canvas';
 import { TOOLS, pasteTool } from './ui/tools';
-import { el, message, openForm, openTable } from './ui/dialog';
+import { el, message, openForm, openTable, rich } from './ui/dialog';
 import { renderBlocks, renderLayers, renderProperties } from './ui/panels';
 import { confirmUnit, importBlock, pdfDialog, readFile, saveDxf, stem } from './ui/files';
 import * as pattern from './ui/pattern';
@@ -21,7 +22,7 @@ let clipboard: { items: Entity[]; doc: Doc; drawing: number } | null = null;
 
 const status = (text: string, problem = false): void => {
   const s = $('status');
-  s.textContent = text;
+  s.replaceChildren(...rich(text));
   s.classList.toggle('problem', problem);
 };
 /** Run an action and show any failure in the status bar. */
@@ -37,7 +38,7 @@ const guard = (fn: () => void | Promise<void>) => (): void => {
 
 // ---- files -----------------------------------------------------------------
 async function open(file: File, asBlock: boolean): Promise<void> {
-  status(`Reading ${file.name} ...`);
+  status(`Reading ${keep(file.name)} ...`);
   const result = await readFile(file);
   status('');
   confirmUnit(result, file.name, ({ doc, notes }) => {
@@ -47,8 +48,8 @@ async function open(file: File, asBlock: boolean): Promise<void> {
       store.load(doc, stem(file.name));
       canvas.zoomExtents();
     }
-    status(`${file.name} loaded.`);
-    if (notes.length) openTable(`Import Notes: ${file.name}`, ['Note'], notes.map((n) => [n]));
+    status(`${keep(file.name)} loaded.`);
+    if (notes.length) openTable(`Import Notes: ${keep(file.name)}`, ['Note'], notes.map((n) => [n]));
   });
 }
 function choose(asBlock: boolean): void {
@@ -98,7 +99,7 @@ const paste = (): void => {
   const { doc, entities: items } = adopt(store.doc, clipboard.doc, clipboard.items, clipboard.drawing === store.drawing);
   const { space } = store;
   if (space !== null && items.some((e) => e.type === 'insert' && blockUses(doc, e.block, space)))
-    throw new Error(`Block "${space}" cannot be pasted into itself.`);
+    throw new Error(`Block "${keep(space)}" cannot be pasted into itself.`);
   if (doc !== store.doc) store.commit(doc);
   canvas.start('paste', pasteTool(items));
 };
@@ -111,12 +112,12 @@ const redo = (): void => {
   if (!store.redo()) status('Nothing to redo.');
 };
 const about = (): void => openTable(
-  'About ElectrodeDraft',
+  `About ${keep('ElectrodeDraft')}`,
   ['Component', 'License'],
   [
-    [`ElectrodeDraft ${__APP_VERSION__} - github.com/ToshihiroIguchi/ElectrodeDraft`, 'GPL-3.0-or-later'],
-    ['LibreDWG via libredwg-web - github.com/mlightcad/libredwg-web', 'GPL-3.0'],
-    ['Clipper2 via clipper2-ts - github.com/countertype/clipper2-ts', 'BSL-1.0'],
+    [keep(`ElectrodeDraft ${__APP_VERSION__} - github.com/ToshihiroIguchi/ElectrodeDraft`), keep('GPL-3.0-or-later')],
+    [keep('LibreDWG via libredwg-web - github.com/mlightcad/libredwg-web'), keep('GPL-3.0')],
+    [keep('Clipper2 via clipper2-ts - github.com/countertype/clipper2-ts'), keep('BSL-1.0')],
   ],
   'Free software without any warranty. Drawings never leave this computer: all processing happens in the browser.',
 );
@@ -185,8 +186,9 @@ bar($('tools'), ['line', 'polyline', 'rect', 'circle', 'arc', 'text', 'dim', 'me
 const input = $<HTMLInputElement>('command');
 const IDLE = 'Click or drag to select. Type a command, or Enter to repeat the last tool.';
 canvas.onPrompt = (t) => {
-  $('prompt').textContent = t || IDLE;
+  $('prompt').replaceChildren(...rich(t || IDLE));
   input.placeholder = t ? 'x,y  @dx,dy  @length<angle' : 'Command';
+  input.translate = !t;
 };
 canvas.onPrompt('');
 canvas.onStatus = status;
@@ -206,7 +208,7 @@ function submit(): void {
   if (canvas.busy && canvas.type(text)) return;
   const name = ALIASES.get(text.toUpperCase());
   if (name) guard(COMMANDS[name]!.run)();
-  else status(`"${text}" is not ${canvas.busy ? 'valid input here' : 'a known command'}.`, true);
+  else status(`"${keep(text)}" is not ${canvas.busy ? 'valid input here' : 'a known command'}.`, true);
 }
 const toggles: [string, () => boolean, (v: boolean) => void][] = [
   ['snap', () => canvas.snapOn, (v) => (canvas.snapOn = v)],
@@ -293,7 +295,7 @@ function render(): void {
   $('file-name').textContent = store.fileName;
   document.title = `${store.fileName} - ElectrodeDraft`;
   $('space').hidden = store.space === null;
-  if (store.space !== null) $('space-name').textContent = `Editing block "${store.space}" (${spaceEntities(store.doc, store.space).length} objects). Changes apply to every copy.`;
+  if (store.space !== null) $('space-name').replaceChildren(...rich(`Editing block "${keep(store.space)}" (${spaceEntities(store.doc, store.space).length} objects). Changes apply to every copy.`));
   buttons.get('undo')!.disabled = !store.canUndo;
   buttons.get('redo')!.disabled = !store.canRedo;
   buttons.get('shift')!.classList.toggle('active', store.ghost !== null);

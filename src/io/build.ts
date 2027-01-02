@@ -2,6 +2,7 @@ import type { Block, Doc, Entity, Layer, LineType, Pt, Vertex } from '../core/ty
 import { MAX_COUNT, makeLayer, newDoc } from '../core/doc';
 import { rescaleUnits } from '../core/entity';
 import { boxOf, dist } from '../core/geom';
+import { keep } from '../core/text';
 
 export interface ImportResult {
   doc: Doc;
@@ -247,7 +248,7 @@ export function finish(
 /** Notes about parts of a drawing that are deliberately not imported. */
 export function omittedNotes(xrefs: readonly string[], paper: number, usePaper: boolean): string[] {
   const notes: string[] = [];
-  if (xrefs.length) notes.push(`Warning: external reference(s) are not part of the file and are missing: ${xrefs.join(', ')}. Bind them in the source program.`);
+  if (xrefs.length) notes.push(`Warning: external reference(s) are not part of the file and are missing: ${xrefs.map(keep).join(', ')}. Bind them in the source program.`);
   if (usePaper) notes.push('Model space is empty, so the objects of the current paper space layout were imported instead.');
   else if (paper) notes.push(`${paper} object(s) in paper space layouts were left out.`);
   return notes;

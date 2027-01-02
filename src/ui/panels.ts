@@ -3,9 +3,10 @@ import { blockBounds, bounds } from '../core/entity';
 import { aciHex } from '../core/color';
 import { MAX_COUNT, blockUses, cleanName, countInstances, makeInsert, makeLayer } from '../core/doc';
 import { deg, fmt, isEmpty, rad } from '../core/geom';
+import { keep } from '../core/text';
 import type { Store } from './store';
 import type { CanvasView } from './canvas';
-import { el, openForm } from './dialog';
+import { el, openForm, option, rich } from './dialog';
 import { placeTool } from './tools';
 
 type Guard = (fn: () => void) => () => void;
@@ -42,7 +43,7 @@ function propsOf(store: Store, e: Entity): Prop[] {
     mm(`${label} Y`, x[key].y, (v) => ({ ...x, [key]: { ...x[key], y: v } })),
   ];
   const b = bounds(store.doc.blocks, e);
-  const size: Prop[] = isEmpty(b) ? [] : [{ label: 'Extents', value: `${fmt(b.x1 - b.x0, 5)} x ${fmt(b.y1 - b.y0, 5)}`, unit: 'mm' }];
+  const size: Prop[] = isEmpty(b) ? [] : [{ label: 'Extents', value: keep(`${fmt(b.x1 - b.x0, 5)} x ${fmt(b.y1 - b.y0, 5)}`), unit: 'mm' }];
   switch (e.type) {
     case 'line':
       return [...pt('Start', 'p1', e), ...pt('End', 'p2', e), { label: 'Length', value: f(Math.hypot(e.p2.x - e.p1.x, e.p2.y - e.p1.y)), unit: 'mm' }];
@@ -71,14 +72,14 @@ function propsOf(store: Store, e: Entity): Prop[] {
     case 'insert': {
       const c = blockBounds(store.doc.blocks, e.block);
       return [
-        { label: 'Block', value: e.block }, ...pt('Position', 'p', e),
+        { label: 'Block', value: keep(e.block) }, ...pt('Position', 'p', e),
         { label: 'Columns', value: String(e.cols), set: (v) => ({ ...e, cols: count(v) }) },
         { label: 'Rows', value: String(e.rows), set: (v) => ({ ...e, rows: count(v) }) },
         mm('Column pitch', e.dx, (v) => ({ ...e, dx: v })), mm('Row pitch', e.dy, (v) => ({ ...e, dy: v })),
         { label: 'Scale X', value: f(e.sx), set: (v) => ({ ...e, sx: nonZero(v) }) },
         { label: 'Scale Y', value: f(e.sy), set: (v) => ({ ...e, sy: nonZero(v) }) },
         { label: 'Rotation', value: f(deg(e.rot)), unit: 'deg', set: (v) => ({ ...e, rot: rad(v) }) },
-        ...(isEmpty(c) ? [] : [{ label: 'Cell size', value: `${fmt((c.x1 - c.x0) * Math.abs(e.sx), 5)} x ${fmt((c.y1 - c.y0) * Math.abs(e.sy), 5)}`, unit: 'mm' }]),
+        ...(isEmpty(c) ? [] : [{ label: 'Cell size', value: keep(`${fmt((c.x1 - c.x0) * Math.abs(e.sx), 5)} x ${fmt((c.y1 - c.y0) * Math.abs(e.sy), 5)}`), unit: 'mm' }]),
         ...size,
       ];
     }
@@ -108,7 +109,7 @@ export function renderProperties(host: HTMLElement, store: Store, guard: Guard):
   }
   const first = sel[0]!;
   host.append(el('p', { class: 'kind' }, sel.length === 1 ? first.type : `${sel.length} objects`));
-  const layers = el('select', { ariaLabel: 'Layer' }, ...store.doc.layers.map((l) => el('option', { value: l.name }, l.name)));
+  const layers = el('select', { ariaLabel: 'Layer' }, ...store.doc.layers.map((l) => option(l.name, keep(l.name))));
   const same = sel.every((e) => e.layer === first.layer);
   if (!same) layers.prepend(el('option', { value: '' }, '(mixed)'));
   layers.value = same ? first.layer : '';
@@ -129,8 +130,8 @@ export function renderProperties(host: HTMLElement, store: Store, guard: Guard):
         else guard(() => store.replace(new Map([[first, [set(n, input.value)]]])))();
       };
       row.append(input);
-    } else row.append(el('output', {}, p.value));
-    row.append(el('span', { class: 'unit' }, p.unit ?? ''));
+    } else row.append(el('output', {}, ...rich(p.value)));
+    row.append(el('span', { class: 'unit', translate: false }, p.unit ?? ''));
     host.append(row);
   }
 }
@@ -196,14 +197,14 @@ export function renderLayers(host: HTMLElement, store: Store, guard: Guard): voi
     const swatch = button('', 'Layer properties', () => layerDialog(store, l), 'swatch');
     swatch.style.background = l.color === 7 ? 'linear-gradient(135deg,#fff 50%,#111 50%)' : aciHex(l.color);
     swatch.setAttribute('aria-label', `Properties of ${l.name}`);
-    return el('li', { class: l.name === store.layer ? 'current' : '' }, current, swatch, el('span', { class: 'name', title: l.name }, l.name),
+    return el('li', { class: l.name === store.layer ? 'current' : '' }, current, swatch, el('span', { class: 'name', title: l.name, translate: false }, l.name),
       toggle(l.visible, 'Show', 'Visible', { visible: !l.visible }), toggle(l.fill, 'Fill', 'Fill closed shapes', { fill: !l.fill }), toggle(l.locked, 'Lock', 'Locked', { locked: !l.locked }));
   });
   const remove = guard(() => {
     const name = store.layer;
     const used = (list: Entity[]): boolean => list.some((e) => e.layer === name);
     if (name === '0') throw new Error('Layer 0 cannot be deleted.');
-    if (used(doc.entities) || Object.values(doc.blocks).some((b) => used(b.entities))) throw new Error(`Layer "${name}" still contains objects.`);
+    if (used(doc.entities) || Object.values(doc.blocks).some((b) => used(b.entities))) throw new Error(`Layer "${keep(name)}" still contains objects.`);
     store.commit({ ...doc, layers: doc.layers.filter((l) => l.name !== name) }, store.selection);
   });
   host.replaceChildren(
@@ -242,16 +243,16 @@ export function renderBlocks(host: HTMLElement, store: Store, canvas: CanvasView
     });
   const remove = (name: string) => guard(() => {
     const used = (list: Entity[]): boolean => list.some((e) => e.type === 'insert' && e.block === name);
-    if (used(doc.entities) || Object.values(doc.blocks).some((b) => used(b.entities))) throw new Error(`Block "${name}" is still in use.`);
+    if (used(doc.entities) || Object.values(doc.blocks).some((b) => used(b.entities))) throw new Error(`Block "${keep(name)}" is still in use.`);
     const { [name]: _gone, ...blocks } = doc.blocks;
     store.commit({ ...doc, blocks });
   });
   const rows = names.map((n) => {
     const b = blockBounds(doc.blocks, n);
-    const size = isEmpty(b) ? 'empty' : `${fmt(b.x1 - b.x0, 4)} x ${fmt(b.y1 - b.y0, 4)} mm`;
+    const size = isEmpty(b) ? 'empty' : keep(`${fmt(b.x1 - b.x0, 4)} x ${fmt(b.y1 - b.y0, 4)} mm`);
     const insert = guard(() => {
       if (store.space !== null && blockUses(doc, n, store.space)) throw new Error('A block cannot contain itself.');
-      canvas.start('place', placeTool((p): InsertEntity => makeInsert(n, p, { layer: store.layer }), `Insert "${n}"`));
+      canvas.start('place', placeTool((p): InsertEntity => makeInsert(n, p, { layer: store.layer }), `Insert "${keep(n)}"`));
     });
     const edit = (): void => {
       canvas.cancel();
@@ -259,8 +260,8 @@ export function renderBlocks(host: HTMLElement, store: Store, canvas: CanvasView
       canvas.zoomExtents();
     };
     return el('li', { class: n === store.space ? 'current' : '' },
-      el('div', { class: 'name', title: n }, n),
-      el('small', {}, `${size} · ${(counts.get(n) ?? 0).toLocaleString('en-US')} placed`),
+      el('div', { class: 'name', title: n, translate: false }, n),
+      el('small', {}, ...rich(`${size} · ${(counts.get(n) ?? 0).toLocaleString('en-US')} placed`)),
       el('div', { class: 'panel-actions' }, button('Edit', `Edit ${n}; all copies follow`, edit), button('Insert', `Place ${n}`, insert), button('Rename', `Rename ${n}`, () => rename(n)), button('Delete', `Delete ${n} when unused`, remove(n))));
   });
   host.replaceChildren(el('ul', { class: 'blocks' }, ...rows));
