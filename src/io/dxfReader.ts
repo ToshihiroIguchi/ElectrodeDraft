@@ -1,9 +1,11 @@
 import type { Block, Entity, Layer, Pt, Vertex } from '../core/types';
 import { makeLayer } from '../core/doc';
 import { transform } from '../core/entity';
-import { TAU, norm, rad } from '../core/geom';
+import { TAU, rad } from '../core/geom';
 import { nearestAci } from '../core/color';
 import { arrayCount, finish, fitSplinePoints, hiddenNote, lineTypeOf, omittedNotes, patternNote, polylineEntity, scaleOr1, splineEntity, splinePoints, wideNote, type ImportResult } from './build';
+import { decodeSat, regionOutlines } from './acis';
+import { appendEdge, arcEdge, closeLoop, ellipseEdge, vertex } from './edges';
 import { decodeText, dimLook, dimOverride, plainMText, wrapText, type DimStyle } from './mtext';
 
 type Tag = readonly [number, string];
@@ -60,12 +62,13 @@ function binaryToAscii(bytes: Uint8Array): Uint8Array {
     } else {
       const length = { double: 8, int16: 2, int32: 4, int64: 8, byte: 1, chunk: 1 + (bytes[at] ?? 0) }[kind];
       if (at + length > bytes.length) break;
-      // Binary chunks hold previews and foreign data, which the reader does not use.
+      // Of the binary chunks only the models of regions are used.
       value = kind === 'double' ? String(view.getFloat64(at, true))
         : kind === 'int16' ? String(view.getInt16(at, true))
         : kind === 'int32' ? String(view.getInt32(at, true))
         : kind === 'int64' ? String(view.getBigInt64(at, true))
-        : kind === 'byte' ? String(bytes[at]) : '';
+        : kind === 'byte' ? String(bytes[at])
+        : code === 310 ? Array.from(bytes.subarray(at + 1, at + length), (b) => b.toString(16).padStart(2, '0')).join('') : '';
       at += length;
     }
     put(encoder.encode(`${code}\n`));
@@ -185,6 +188,10 @@ class EntityReader {
         if (r.type === 'POLYLINE') while (recs[i + 1]?.type === 'VERTEX') i++;
         continue;
       }
+      if (r.type === 'REGION') {
+        out.push(...this.region(r));
+        continue;
+      }
       let e: Entity | null;
       if (r.type === 'POLYLINE') {
         const vertices: Rec[] = [];
@@ -207,6 +214,17 @@ class EntityReader {
     return { layer: decodeText(r.str(8)?.trim() || '0'), ...(color === undefined ? {} : { color }), ...(plate ? { plate } : {}) };
   }
 
+  /** Binary models by the handle of their object. From R2013 on they have their own section. */
+  models = new Map<string, Uint8Array>();
+
+  private region(r: Rec): Entity[] {
+    const text = r.tags.reduce((s, [c, v]) => (c === 1 ? `${s}\n${v}` : c === 3 ? s + v : s), '').slice(1);
+    const model = text ? decodeSat(text) : this.models.get((r.str(5) ?? '').trim().toUpperCase());
+    const out = model && regionOutlines(model, this.common(r));
+    if (!out) this.skip('REGION');
+    return out || [];
+  }
+
   private polyline(r: Rec, vertices: Rec[]): Entity | null {
     const flags = r.num(70);
     if (flags & (16 | 64)) {
@@ -227,9 +245,9 @@ class EntityReader {
       case 'POINT':
         return { type: 'point', ...common, p: r.pt(10) };
       case 'CIRCLE':
-        return { type: 'circle', ...common, c: r.pt(10), r: r.num(40) };
+        return { type: 'circle', ...common, c: r.pt(10), r: Math.abs(r.num(40)) };
       case 'ARC':
-        return { type: 'arc', ...common, c: r.pt(10), r: r.num(40), a0: rad(r.num(50)), a1: rad(r.num(51)) };
+        return { type: 'arc', ...common, c: r.pt(10), r: Math.abs(r.num(40)), a0: rad(r.num(50)), a1: rad(r.num(51)) };
       case 'ELLIPSE': {
         let a0 = r.num(41);
         let a1 = r.num(42, TAU);
@@ -381,45 +399,6 @@ class EntityReader {
   }
 }
 
-export const vertex = (p: Pt, b: number): Vertex => (b ? { ...p, b } : p);
-
-/** Hatch edge as vertices. A clockwise edge stores mirrored angles. */
-export function arcEdge(c: Pt, r: number, a0: number, a1: number, ccw: boolean): Vertex[] {
-  const s = ccw ? a0 : -a0;
-  let angle = norm(a1 - a0);
-  if (angle < 1e-9) angle = TAU;
-  const sw = ccw ? angle : -angle;
-  const n = Math.ceil(angle / Math.PI - 1e-9);
-  const b = Math.tan(sw / n / 4);
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const a = s + (sw * i) / n;
-    return vertex({ x: c.x + r * Math.cos(a), y: c.y + r * Math.sin(a) }, i < n ? b : 0);
-  });
-}
-export function ellipseEdge(c: Pt, major: Pt, ratio: number, a0: number, a1: number, ccw: boolean): Vertex[] {
-  let angle = norm(a1 - a0);
-  if (angle < 1e-9) angle = TAU;
-  const n = Math.max(8, Math.ceil((angle / TAU) * 128));
-  const sign = ccw ? 1 : -1;
-  return Array.from({ length: n + 1 }, (_, i) => {
-    const t = sign * (a0 + (angle * i) / n);
-    const u = Math.cos(t);
-    const v = Math.sin(t) * ratio;
-    return { x: c.x + major.x * u - major.y * v, y: c.y + major.y * u + major.x * v };
-  });
-}
-export function appendEdge(loop: Vertex[], edge: Vertex[]): void {
-  const last = loop.at(-1);
-  const first = edge[0];
-  if (last && first && Math.hypot(last.x - first.x, last.y - first.y) < 1e-6) loop.pop();
-  loop.push(...edge);
-}
-export function closeLoop(loop: Vertex[]): void {
-  const a = loop[0];
-  const b = loop.at(-1);
-  if (loop.length > 1 && a && b && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6) loop.pop();
-}
-
 const INCOMPLETE = 'This DXF file is incomplete: it ends before the drawing objects.';
 
 export function readDxf(text: string): ImportResult {
@@ -470,6 +449,11 @@ export function readDxf(text: string): ImportResult {
   reader.dimDefault = { text: real(header.get('$DIMTXT')), scale: real(header.get('$DIMSCALE')) };
   for (const r of records(sections.get('TABLES') ?? []))
     if (r.type === 'DIMSTYLE' && r.has(2)) reader.dimStyles.set(r.str(2)!.trim().toUpperCase(), { text: r.opt(140), scale: r.opt(40), factor: r.opt(144) ?? 1 });
+  for (const r of records(sections.get('ACDSDATA') ?? [])) {
+    if (r.type !== 'ACDSRECORD' || !r.has(320)) continue;
+    const hex = r.tags.filter((t) => t[0] === 310).map((t) => t[1].trim()).join('');
+    reader.models.set(r.str(320)!.trim().toUpperCase(), Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16)));
+  }
   const blocks: Block[] = [];
   const xrefs: string[] = [];
   const recs = records(sections.get('BLOCKS') ?? []);

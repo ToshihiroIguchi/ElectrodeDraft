@@ -4,7 +4,7 @@ import { fmt, isEmpty } from '../core/geom';
 import { importAsBlock, makeInsert } from '../core/doc';
 import { decodeDxf, readDxf } from '../io/dxfReader';
 import { writeDxf, type DxfVersion } from '../io/dxfWriter';
-import type { ImportResult } from '../io/build';
+import { isDwg, type ImportResult } from '../io/build';
 import { MAX_PAGE, PAPER, filmContent, pdfLayout, plotDoc, writePdf, type PdfOptions } from '../io/pdf';
 import type { Store } from './store';
 import { openForm, type Values } from './dialog';
@@ -22,8 +22,7 @@ export function download(name: string, data: BlobPart, type: string): void {
 
 export async function readFile(file: File): Promise<ImportResult> {
   const buffer = await file.arrayBuffer();
-  const magic = new TextDecoder('latin1').decode(new Uint8Array(buffer, 0, Math.min(4, buffer.byteLength)));
-  if (/^AC\d\d/.test(magic) || magic === 'AC1.') {
+  if (isDwg(new Uint8Array(buffer))) {
     // The DWG reader is large, so it is only fetched when it is needed.
     const [{ loadDwgLibrary }, { readDwg }] = await Promise.all([import('../io/dwgLibrary'), import('../io/dwg')]);
     return readDwg(await loadDwgLibrary(), buffer);
@@ -32,6 +31,31 @@ export async function readFile(file: File): Promise<ImportResult> {
   // Some programs save DXF under the name of a DWG file.
   if (/\.dwg$/i.test(file.name) && !/^\s*(0|999)\s*[\r\n]/.test(text)) throw new Error('This file is not a DWG drawing.');
   return readDxf(text);
+}
+
+const UNITS: [number, string][] = [[1, 'Millimetres'], [25.4, 'Inches'], [0.001, 'Micrometres'], [0.0254, 'Mils'], [10, 'Centimetres'], [1000, 'Metres'], [304.8, 'Feet']];
+
+/**
+ * Let the user confirm the unit unless the file states millimetres. Many drawings are made in
+ * millimetres although the file states inches, which would enlarge a plate by 25.4.
+ */
+export function confirmUnit(r: ImportResult, name: string, load: (r: ImportResult) => void): void {
+  const box = extents(r.doc);
+  if (r.unit === 1 || isEmpty(box)) return load(r);
+  const now = r.unit ?? 1;
+  const units = UNITS.some(([mm]) => mm === now) ? UNITS : [...UNITS, [now, `${now} mm`] as [number, string]];
+  const stated = units.find(([mm]) => mm === r.unit)?.[1].toLowerCase();
+  openForm({
+    title: 'Drawing Unit',
+    intro: `${name} ${stated ? `states its unit as ${stated}, but some programs write a wrong one` : 'does not state its unit'}. Check the size below.`,
+    fields: [{ key: 'unit', label: 'Unit of the file', type: 'select', value: String(now), options: units.map(([mm, label]) => [String(mm), label]) }],
+    summary: (v) => {
+      const k = Number(v['unit']) / now;
+      return `Size of the drawing: ${fmt((box.x1 - box.x0) * k, 3)} x ${fmt((box.y1 - box.y0) * k, 3)} mm`;
+    },
+    submit: 'Open',
+    onSubmit: (v) => load(Number(v['unit']) === now ? r : r.withUnit(Number(v['unit']))),
+  });
 }
 export const stem = (name: string): string => name.replace(/\.[^.]+$/, '') || 'untitled';
 
